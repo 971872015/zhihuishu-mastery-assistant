@@ -228,14 +228,6 @@ function mount() {
       await turn(-1);
       return;
     }
-    for (const [index,row] of Object.entries(active.scanned)) {
-      if (active.answers[row.key]) continue;
-      const result = await send('solve',{index:Number(index),key:row.key});
-      if (!result || !current(surface)) return;
-      if (result.error) throw Error(result.error);
-      if (!await send('answer',{index:Number(index),...result})) return;
-      active.answers[row.key] = result;
-    }
     if (!await can(surface, run)) return;
     const currentPage = () => {
       try {
@@ -252,7 +244,7 @@ function mount() {
     }
     for (const [index,row] of rows.entries()) {
       const answers = C.valid(row.question, active.answers[row.key].answers);
-      if (!answers) throw Error('题库或本机模型返回的答案无法校验');
+      if (!answers) throw Error('匹配到的答案无法校验');
       for (const {text} of row.options) {
         const desired = answers.includes(text);
         const option = () => currentPage()?.rows[index].options.find(candidate=>candidate.text===text);

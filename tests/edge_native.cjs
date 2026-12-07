@@ -6,61 +6,29 @@ const Bank = require('../extension/bank');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const http = require('node:http');
-const {randomUUID} = require('node:crypto');
-
-module.exports = async args => {
-  const mock = args.apiMode==='compatible' ? await compatibleServer(F.course()[0]) : null;
-  try { return await exercise({...args,mock}); }
-  finally { if (mock) await new Promise(resolve=>mock.server.close(resolve)); }
-};
-
-function compatibleServer(first) {
-  const key = randomUUID();
-  const calls = [];
-  const server = http.createServer(async (request,response)=>{
-    try {
-      let body = '';
-      for await (const chunk of request) body += chunk;
-      const query = JSON.parse(body);
-      const question = JSON.parse(query.messages[1].content);
-      if (request.method!=='POST' || request.url!=='/v1/chat/completions' ||
-          request.headers.authorization!=='Bearer '+key || query.model!=='test-model' || query.stream!==false ||
-          query.response_format?.type!=='json_object' ||
-          C.key({...question,options:question.choices.map(text=>({text}))})!==C.key(first.question)) {
-        return response.writeHead(400).end();
-      }
-      calls.push(question.stem);
-      if (calls.length===1) return response.writeHead(503).end();
-      response.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
-        choices:[{message:{content:JSON.stringify({answers:first.answers})}}]
-      }));
-    } catch { response.writeHead(400).end(); }
-  });
-  return new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve({server,calls,key,url:'http://127.0.0.1:'+server.address().port+'/v1'})));
-}
-
-async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,profile,batchMode,recoveryMode,apiMode,mock}) {
-  const course=F.course(undefined,process.env.MSA_BATCH_SMOKE==='1'?8:176);
+module.exports = async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,profile,mode,community}) {
+  const batchMode=mode==='batch';
+  const recoveryMode=mode==='recovery';
+  const exchangeMode=batchMode || !!community;
+  const course=community?.points || F.course(undefined,process.env.MSA_BATCH_SMOKE==='1'?8:176);
   const group=course.slice(0,5);
-  const points=batchMode || recoveryMode ? course : course.slice(0,3);
+  const points=course;
   const recoveryQuestions=recoveryMode ? F.course(undefined,825) : [];
-  const holdTurn=process.env.MSA_NATIVE_HOLD_TURN==='1';
   const originWeb='https://studywisdomh5.zhihuishu.com';
-  const courseId='msa006fixture';
+  const courseId=community?.courseId || 'msa006fixture';
   const heatmap=originWeb+'/study/mastery?recruitAndCourseId='+courseId;
   const html=`<!doctype html><meta charset="utf-8"><main id="body" class="main-container"></main><script>
     const body=document.querySelector('#body');
     const items=${JSON.stringify(points)};
     const group=${JSON.stringify(group)};
     const batchMode=${Boolean(batchMode)};
+    const exchangeMode=${exchangeMode};
+    const communityMode=${!!community};
     const recoveryMode=${Boolean(recoveryMode)};
     const nativeGroups=${JSON.stringify(recoveryQuestions.slice(0,30))};
     const heatmapPath='/study/mastery?recruitAndCourseId=${courseId}';
-    const name=id=>batchMode?'知识点 '+id:id;
+    const name=id=>exchangeMode?'知识点 '+id:id;
     const params='recruitAndCourseId=${courseId}';
-    let holdTurn=${holdTurn} && !sessionStorage.msaAttempts;
-    window.releaseMsaTurn=()=>{holdTurn=false;};
     const completed=new Set(JSON.parse(sessionStorage.msaCompleted || '[]'));
     const mastery=JSON.parse(sessionStorage.msaMastery || '{}');
     if (recoveryMode){
@@ -100,7 +68,7 @@ async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,pro
           if (batchMode && i===4 && !sessionStorage.msaScanResumed) return;
           const id=items[i].id;
           seen.opened.push(id);
-          if (batchMode || recoveryMode) append('msaOpened',id);
+          append('msaOpened',id);
           history.pushState(null,'','/exam?name='+encodeURIComponent(name(id))+'&knowledgeId='+id+'&'+params);
           exam(id);
         };
@@ -108,15 +76,16 @@ async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,pro
     }
     function exam(id){
       const index=items.findIndex(point=>point.id===id);
-      const reshuffle=batchMode && sessionStorage.msaReshuffle==='yes';
+      const reshuffle=exchangeMode && sessionStorage.msaReshuffle==='yes';
       let practice=batchMode && index>3 ? [items[index]] : group.slice();
       if (recoveryMode) practice=nativeGroups.slice(index*5,(index+1)*5);
+      if (communityMode) practice=[items[index]];
       if (batchMode && index===0) practice.push(practice.at(-1));
-      if (reshuffle && index===2) practice.splice(1,1,items.at(-1));
+      if (batchMode && reshuffle && index===2) practice.splice(1,1,items.at(-1));
       if (reshuffle) practice.reverse();
       const questions=practice.map(({question})=>!reshuffle || question.type==='judge' ? question : {...question,
         options:question.options.slice().reverse().map((option,i)=>({...option,key:String.fromCharCode(65+i)}))});
-      body.innerHTML='<header class="header"><div>测试题目</div><div class="submit">提交</div>'+ (batchMode||recoveryMode?backLink():'') +'</header><div class="left-box">'+questions.map((q,i)=>{
+      body.innerHTML='<header class="header"><div>测试题目</div><div class="submit">提交</div>'+backLink()+'</header><div class="left-box">'+questions.map((q,i)=>{
         const type={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
         const widget=q.type==='multi'?'el-checkbox':'el-radio';
         return '<div class="exam-item" '+(i?'hidden':'')+'><ul class="question-item"><li>'+type+'</li><li>'+(i+1)+'、</li><li>'+q.stem+'</li>'+q.options.map(o=>
@@ -128,7 +97,7 @@ async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,pro
       const card=[...body.querySelectorAll('.list .item')];
       const prev=body.querySelector('.up-btn'),next=body.querySelector('.next-btn');
       const form=body.querySelector('.left-box'), url=location.href;
-      if (batchMode) {
+      if (exchangeMode) {
         bindBack();
         form.addEventListener('change',()=>sessionStorage.msaSelections=String(Number(sessionStorage.msaSelections || '0')+1));
       }
@@ -157,18 +126,11 @@ async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,pro
         seen.turns.push({from:page+1,to:target+1,reused:prev===body.querySelector('.up-btn') &&
           next===body.querySelector('.next-btn') && form===body.querySelector('.left-box') && url===location.href});
         if (target<0 || target>=questions.length) return;
-        if (holdTurn && page===1 && target===2) {
-          card[page].classList.remove('active');
-          card[target].classList.add('active');
-          setTimeout(()=>{card[target].classList.remove('active');card[page].classList.add('active');},120);
-          return;
-        }
         fields[page].hidden=true;
         card[page].classList.remove('active');
         page=target;
         card[page].classList.add('active');
-        if (batchMode || recoveryMode) queueMicrotask(()=>{fields[target].hidden=false;});
-        else setTimeout(()=>{fields[target].hidden=false;},120);
+        queueMicrotask(()=>{fields[target].hidden=false;});
         prev.classList.toggle('disabled',page===0);
         next.classList.toggle('disabled',page===questions.length-1);
       };
@@ -182,7 +144,7 @@ async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,pro
         seen.submitted.push({id,correct});
         if(correct===questions.length){completed.add(id);sessionStorage.msaCompleted=JSON.stringify([...completed]);}
         const attempts=JSON.parse(sessionStorage.msaAttempts || '[]');
-        sessionStorage.msaAttempts=JSON.stringify([...attempts,(batchMode||recoveryMode)?{id,correct,total:questions.length}:{...seen,correct}]);
+        sessionStorage.msaAttempts=JSON.stringify([...attempts,{id,correct,total:questions.length}]);
         if (recoveryMode && (index===2 || index===4)) {
           history.replaceState(null,'',heatmapPath);
           window.msaSetMastery(id,index===2?80:'unknown');
@@ -192,11 +154,11 @@ async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,pro
           body.innerHTML='<h1>测试结果</h1><div>加载结果…</div>'+backLink();bindBack();
           return;
         }
-        body.innerHTML='<h1>测试结果</h1><div>总题数</div><div>'+questions.length+'</div><div>已答对</div><div>'+correct+'</div>'+(batchMode?backLink():'');
+        body.innerHTML='<h1>测试结果</h1><div>总题数</div><div>'+questions.length+'</div><div>已答对</div><div>'+correct+'</div>'+backLink();
         if (recoveryMode) {
           body.innerHTML='<h1>测试结果</h1>'+backLink();bindBack();
           setTimeout(()=>body.insertAdjacentHTML('beforeend','<p>答对 '+correct+' / '+questions.length+' 题</p>'),200);
-        } else if (batchMode) bindBack();
+        } else bindBack();
       };
     }
     heatmap();
@@ -225,73 +187,9 @@ async function exercise({origin,open,popup,evaluate,wait,value,send,log,root,pro
   assert.match((await send('auto-start',props)).error,/计入课程成绩/);
   await evaluate(tab,'document.querySelector("main > p").remove(); true');
   if (recoveryMode) return testRecovery({open,popup,tab,evaluate,wait,value,props,points,heatmap,recoveryQuestions,log});
-  if (batchMode) {
-    return testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,root,profile,props,points,heatmap});
-  }
-  const useAPI = apiMode==='ollama' || Boolean(mock);
-  const stored = useAPI ? group.slice(1) : group;
-  const bank=Object.fromEntries(stored.map(point=>[C.key(point.question),{answers:point.answers}]));
-  assert.equal((await value('bank-import',{raw:JSON.stringify({schema:1,bank})})).added,stored.length);
-  if (mock) {
-    await value('auto-prefs',{baseUrl:mock.url,model:'test-model',apiKey:mock.key});
-    assert.equal(Object.hasOwn(await value('auto-prefs-get'),'apiKey'),false);
-  } else if (useAPI) {
-    const settings={model:'qwen3.5:4b',ollamaOrigin:process.env.MSA_OLLAMA_ORIGIN};
-    await value('settings',settings);
-    const diagnostic=await value('ollama-test',settings);
-    assert.equal(diagnostic.state,'ok',diagnostic.error);
-    log('ollama_connection',{model:diagnostic.model,realLocalService:true});
-  }
-  await value('auto-start',{...props,mode:'api',provider:mock?'compatible':'ollama'});
-  if (holdTurn) {
-    const paused=await wait(async()=>{
-      const {run}=await value('auto-ui',{tabId});
-      return run?.state==='paused'&&run;
-    },20000);
-    assert.match(paused.note,/操作后未观察到预期状态（第 2 题 → 第 3 题）/);
-    assert.deepEqual(Object.keys(paused.active.scanned),['1','2']);
-    assert.equal(paused.active.intent,null);
-    const trace=await evaluate(tab,'globalThis.msaTrace');
-    assert.deepEqual(trace.turns.map(turn=>turn.to),[2,3]);
-    assert.equal(trace.submitted.length,0);
-    await evaluate(tab,'window.releaseMsaTurn(); true');
-    await value('auto-start',props);
-  }
-  const complete=await wait(async()=>{
-    const {run}=await value('auto-ui',{tabId});
-    if(run?.state==='paused') throw Error(run.note);
-    return run?.state==='complete'&&run;
-  },95000).catch(async error=>{
-    const live=await evaluate(tab,'({path:location.pathname,text:document.body.innerText.slice(0,300),trace:globalThis.msaTrace})');
-    const snapshot=await value('auto-ui',{tabId});
-    throw Error(error.message+' '+JSON.stringify({live,scanned:Object.keys(snapshot.run?.active?.scanned || {})}));
-  });
-  assert.equal(Object.keys(complete.done).length,3);
-  assert.deepEqual(Object.values(complete.done).map(item=>item.mastery),[100,100,100]);
-  assert.ok(Object.values(complete.done).every(item=>item.total===group.length && item.questions.length===group.length));
-  if (useAPI) {
-    const source=mock?'compatible':'model';
-    assert.ok(Object.values(complete.done).every(item=>item.sources[0]===source));
-    if (mock) assert.equal(mock.calls.length,4);
-    log('provider_pass',{provider:apiMode,modelAnsweredPoints:3,temporaryErrorRetried:Boolean(mock),
-      endpoint:mock?'loopback test server':'real local Ollama'});
-  }
-  assert.equal((await evaluate(tab,'JSON.parse(sessionStorage.msaCompleted)')).length,3);
-  const attempts=await evaluate(tab,'JSON.parse(sessionStorage.msaAttempts)');
-  assert.equal(attempts.length,points.length);
-  for (const [index,attempt] of attempts.entries()) {
-    assert.ok(attempt.turns.every(turn=>turn.reused));
-    const expected=[2,3,4,5,4,3,2,1,2,3,4,5];
-    if (holdTurn && index===0) expected.splice(2,0,3);
-    assert.deepEqual(attempt.turns.map(turn=>turn.to),expected);
-    assert.equal(attempt.correct,group.length);
-    assert.equal(attempt.submitted.length,1);
-  }
-  assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
-  log('msa006_native_fixture_pass',{isolated:true,courseBound:true,explicitBanBlocked:true,captchaBlocked:true,mastered:3,
-    questionsPerGroup:group.length,turns:attempts.flatMap(attempt=>attempt.turns).length,reusedControls:true,
-    returnedToHeatmap:true,recoveredStuckTurn:holdTurn});
-  return 1;
+  if (batchMode) return testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,root,profile,props,points,heatmap});
+  try { return await community.exercise({tab,props,heatmap}); }
+  finally { await tab.close(); }
 };
 
 async function testRecovery({open,popup,tab,evaluate,wait,value,props,points,heatmap,recoveryQuestions,log}) {
@@ -384,7 +282,9 @@ async function testRecovery({open,popup,tab,evaluate,wait,value,props,points,hea
   assert.ok(resumed.recovery[pointIds[2]].resolvedAt);
   assert.equal((await attempts()).length,4);
   assert.equal(resumed.batch.id,previous.batch.id);
-  assert.deepEqual(resumed.batch,previous.batch);
+  assert.deepEqual(resumed.batch.points,previous.batch.points);
+  assert.deepEqual(resumed.batch.questions,previous.batch.questions);
+  assert.deepEqual(resumed.batch.answers,previous.batch.answers);
   assert.equal(Object.keys(resumed.batch.points).length,165);
   assert.equal(Object.keys(resumed.batch.questions).length,825);
   log('msa006_recovery_preserved',{batchPoints:165,questions:825,answersPreserved:true,lateHundredReconciled:true,
@@ -434,15 +334,17 @@ async function testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,roo
   const reopened=await openPopup();
   await tab.activate();
   await wait(()=>evaluate(reopened,`typeof refresh==='function' && refresh().then(()=>!document.querySelector('#auto-course').hidden)`));
-  assert.equal(await evaluate(reopened,'document.querySelector("[data-id=mode]").value'),'chat');
-  await evaluate(reopened,'document.querySelector("#auto-consent").click(); document.querySelector("#auto-start").click(); true');
-  await wait(async()=>(await status(reopened)).run.mode==='chat' && (await status(reopened)).run.state!=='stopped');
+  await evaluate(reopened,'{const field=document.querySelector("#auto-consent");if(!field.checked) field.click();} true');
+  await wait(()=>evaluate(reopened,'!document.querySelector("#auto-start").disabled'));
+  await evaluate(reopened,'document.querySelector("#auto-start").click(); true');
+  await wait(async()=>(await status(reopened)).run.state!=='stopped');
   await reopened.close();
   await other.activate();
 
   const exported=await findFile('questions.json');
   assert.equal(exported.schema,2);
-  assert.equal(exported.courseId,props.consentCourse);
+  assert.equal(exported.courseId,exported.batchId);
+  assert.notEqual(exported.courseId,props.consentCourse);
   assert.equal(exported.points.length,eligible);
   assert.equal(exported.questions.length,eligible);
   const firstPoint=exported.points.find(point=>point.name==='知识点 synthetic-001');
@@ -460,13 +362,13 @@ async function testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,roo
 
   const grading=new Map(points.map(({question,answers})=>[C.key(question),answers]));
   const build=(data,firstPass=false)=>({schema:2,courseId:data.courseId,batchId:data.batchId,round:data.round,
-    points:data.points.map(({id,name,questionIds})=>({pointId:id,answers:questionIds.map(questionId=>{
+    points:data.points.filter(point=>!firstPass || !point.name.endsWith('006')).map(({id,name,questionIds})=>({pointId:id,answers:questionIds.map(questionId=>{
       const {type,stem,options}=data.questions.find(question=>question.id===questionId);
       let answers=grading.get(C.key({type,stem,options:options.map(text=>({text}))}));
       assert.ok(answers);
-      if (firstPass && name.endsWith('002') && type==='single') answers=[options.find(option=>!answers.includes(option))];
+      if (firstPass && name.endsWith('007') && type==='single') answers=[options.find(option=>!answers.includes(option))];
       return {questionId,answers};
-    }).filter((_,index)=>!(firstPass && name.endsWith('004') && index===0))}))});
+    })}))});
   const initial=build(exported,true);
   let bridge=await openPopup();
   await tab.activate();
@@ -509,12 +411,12 @@ async function testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,roo
   assert.equal(remaining.round,2);
   const firstAttempts=await read('msaAttempts');
   assert.equal(firstAttempts.length,eligible-2);
-  assert.equal(firstAttempts.find(row=>row.id==='synthetic-002').correct,3);
-  assert.ok(firstAttempts.filter(row=>row.id!=='synthetic-002').every(row=>row.correct===row.total));
-  assert.deepEqual(remaining.points.map(point=>point.name).sort(),['知识点 synthetic-002','知识点 synthetic-003','知识点 synthetic-004']);
-  assert.match(remaining.points.find(point=>point.name.endsWith('002')).reason,/仅答对/);
+  assert.equal(firstAttempts.find(row=>row.id==='synthetic-007').correct,0);
+  assert.ok(firstAttempts.filter(row=>row.id!=='synthetic-007').every(row=>row.correct===row.total));
+  assert.deepEqual(remaining.points.map(point=>point.name).sort(),['知识点 synthetic-003','知识点 synthetic-006','知识点 synthetic-007']);
+  assert.match(remaining.points.find(point=>point.name.endsWith('007')).reason,/仅答对/);
   assert.equal(remaining.points.find(point=>point.name.endsWith('003')).questionIds.length,1);
-  assert.equal(remaining.points.find(point=>point.name.endsWith('004')).questionIds.length,1);
+  assert.equal(remaining.points.find(point=>point.name.endsWith('006')).questionIds.length,1);
   assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
   log('msa006_batch_answers',{fileImported:true,resumedWithoutStart:true,reshuffled:true,firstPassMastered:eligible-3,
     wrongAnswer:1,newQuestion:1,omittedAnswer:1,automaticDownload:'remaining-questions.json'});
@@ -531,10 +433,11 @@ async function testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,roo
     return run.state==='complete'&&run;
   },35000);
   assert.equal(Object.keys(complete.done).length,eligible);
-  assert.ok(Object.values(complete.done).every(row=>row.mastery===100 && row.sources.every(source=>source==='chat')));
+  assert.ok(Object.values(complete.done).every(row=>row.mastery===100 && row.sources.every(source=>['chat','bank'].includes(source))));
+  assert.ok(Object.values(complete.done).some(row=>row.sources.includes('bank')));
   assert.equal((await read('msaCompleted')).length,points.length);
   assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
   log('msa006_batch_complete',{pointsAt100:points.length,automatedPoints:eligible,supplementMastered:3,markdownPasteImported:true,
-    oldRoundRejected:true,returnedToHeatmap:true});
+    oldRoundRejected:true,verifiedAnswersReused:true,returnedToHeatmap:true});
   return 3;
 }

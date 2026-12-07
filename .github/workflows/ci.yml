@@ -28,16 +28,16 @@ jobs:
       - name: Edge result return and continuous practice
         env:
           MSA_MASTERY_MODE: return
-        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-return"
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-return"
       - name: Edge full-course JSON exchange
         env:
           MSA_MASTERY_MODE: batch
-        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-batch"
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-batch"
       - name: Edge checkpoint recovery
         env:
           MSA_MASTERY_MODE: recovery
-        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-recovery"
-      - name: Edge OpenAI-compatible API
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-recovery"
+      - name: Edge community data and cache
         env:
-          MSA_MASTERY_MODE: compatible
-        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-compatible"
+          MSA_MASTERY_MODE: community
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-community"

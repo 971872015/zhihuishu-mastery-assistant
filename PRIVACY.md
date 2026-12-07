@@ -1,0 +1,16 @@
+# 隐私说明 · Privacy
+
+## 数据在何处处理
+
+课程标识、扫描题目、答案、掌握度和进度保存在当前浏览器配置文件的扩展本地存储。扩展使用这些数据在用户授权的课程标签页中执行练习。在同一路径重载旧扩展可保留这些数据。卸载扩展或清除扩展存储会清除本机副本，操作前请按需要保留已有导出。
+
+## 下载与分享
+
+- 用户主动同步社区库时，扩展只从所填公共 GitHub 仓库下载目录与指纹分片。请求不携带课程题目、扩展答案缓存、GitHub 令牌或浏览器登录凭据。GitHub 可能按其服务政策处理访问日志。
+- 待解答题目文件包含题干和选项，以及文件关联标识。旧版导出可能含真实课程标识。向外部服务分享前，使用者应确认课程内容和数据处理均有许可。
+- 用户主动导出的贡献文件只包含题目、所选选项及答案集合的指纹，不含原题、账号、课程标识、令牌或操作日志。即使是指纹，也可能被已知原题关联，仍须具有分享权。扩展不上传贡献，贡献者自行决定是否通过社区库发起公开 PR。
+- 公共问题单与安全反馈优先使用合成样本。需要纠错或删除已公开贡献时，联系社区库维护者。Git 历史、外部派生副本及旧缓存可能保留已传播的信息。
+
+## English summary
+
+Course data, progress and answers are stored in the current browser profile. A voluntary community sync downloads static fingerprint data from the selected public GitHub repository. Question exports include course material and may only be shared with permission. A voluntary contribution export writes fingerprint data to a local file and leaves submission to you. Fingerprints can be linked to known questions, so sharing still requires permission. Contact the community maintainers for correction or removal requests.

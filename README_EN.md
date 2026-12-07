@@ -1,42 +1,35 @@
-
 # Mastery Study Assistant
 
-[简体中文](README.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
+[简体中文](README.md) · [Data formats](docs/DATA-FORMAT.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
 
-An Edge extension for explicitly authorized, ungraded knowledge-point practice on Zhihuishu. Scan the mastery heatmap, collect questions across the course, use batch JSON or an AI API for answers, and continue after checking the platform's actual mastery percentage.
+An Edge extension for explicitly authorized, ungraded knowledge-point practice on Zhihuishu. It scans the mastery heatmap, matches saved answers and optional community data on your device, then verifies actual mastery after submission. Use an answer file for unmatched questions. Running the extension requires no model installation or paid API.
 
 <p>
-  <img src="docs/screenshots/ready.png" alt="Extension popup with the practice controls" width="328">
-  <img src="docs/screenshots/batch.png" alt="Extension popup waiting for answers after scanning" width="328">
+  <img src="docs/screenshots/ready.png" alt="Extension popup with scan and community sync controls" width="328">
+  <img src="docs/screenshots/batch.png" alt="Extension popup with scan progress and unmatched questions" width="328">
 </p>
 
-Screenshots show the installed extension running against a synthetic course.
+Screenshots show the installed extension on a synthetic course.
 
-## Install
+## Install and use
 
-1. Extract the release ZIP. In Edge, open `edge://extensions/`, turn on Developer mode, and choose **Load unpacked**.
-2. Select the extracted folder containing `manifest.json`. If installing from source, select `extension/`.
-3. Open the mastery heatmap for an authorized ungraded course, refresh it, and open the extension.
+1. Extract the ZIP. In Edge, open `edge://extensions/`, enable Developer mode, and choose **Load unpacked**. Select the extracted folder with `manifest.json`, or `extension/` when using source code.
+2. If you have a trusted public community bank, choose **Sync community answer bank** and enter its public GitHub repository URL. The separate data project has no default source configured on first use. The last successful sync remains available offline.
+3. Open and refresh the mastery heatmap of an authorized ungraded course. Confirm permission and choose **Scan all knowledge points**. Scanning reads the questions before any answers are submitted. Fully matched batches can proceed automatically. To check for new matches after updating the community bank while waiting for answers, choose **Start or continue**.
+4. For unmatched questions, use the generated `questions.json` and its `answerFormat`. Share it with a service only if you have permission. Import the returned `answers.json` by selecting a file or pasting its JSON. Practice resumes after validation.
+5. The extension verifies the platform's actual mastery percentage, records 100% results, and returns to the heatmap. Address unmatched, new, conflicting or low-scoring groups with `remaining-questions.json`. Results that cannot be verified are flagged for review.
 
-To keep existing browser data during an upgrade, update the files in the original extension folder and reload the existing extension entry. A different folder can produce a different extension ID and separate local storage.
+The popup can close and you can switch tabs while Edge and the course tab stay open. Pause, stop, and continue keep the checkpoint. When updating, reload the existing extension from its original folder to keep its local answer cache, imported answers, and progress. An unpacked extension loaded from another folder can receive a different ID and separate storage.
 
-## Use
+## Contribute or correct answers
 
-- **Batch JSON**. Confirm authorization and choose **Scan all knowledge points**. The extension collects questions without submitting answers and downloads `questions.json`. Ask an AI service to follow the included `answerFormat`. Select `answers.json` or paste JSON, then import it to resume automatically.
-- **Ollama**. Select API mode and Ollama. The default address is `http://127.0.0.1:11434` and the default model is `qwen3.5:4b`. Run the connection diagnostic, then start. The extension disables thinking mode for automatic practice.
-- **OpenAI-compatible API**. Enter the Base URL, model, and optional API key under API settings. Grant access to the specific HTTPS host when prompted. The endpoint must support `chat/completions` and JSON object output.
-- **Resume and review**. The extension uses the question content and exact option text to match answers after questions or options are reordered. It records completion after the platform heatmap reports 100%. Missing answers, changed questions, and confirmed low-score groups can be addressed using `remaining-questions.json`. Unconfirmed submissions stay flagged for review.
+After a completed run, choose **Contribute answers**, confirm that you have the right to share the data, and save the fingerprint file. Review the data project's CC0 1.0 terms and open a GitHub PR yourself with the JSON file in `contributions/`. Its maintainers review authorization and conflicts before promoting entries into the public shards. Use the data project's reporting channels for corrections or removal requests. Keep course text and identifying information out of public reports. [Data formats](docs/DATA-FORMAT.md) · [Contributing](CONTRIBUTING.md)
 
-You can close the popup or switch tabs while the course tab and browser stay open. Browser and device sleep can suspend the task. Pause, stop, and continue keep the checkpoint. The local question bank and credentials are stored in the browser profile, and remote API mode sends questions and options to the provider you configure.
+## Troubleshooting
 
-## JSON and troubleshooting
+- For a sync failure, check that you entered a public GitHub repository with a valid `catalog.json` on `main`. The previous successful cache remains available.
+- For an import batch or round error, use the current export and copy its identifiers exactly. Use full option text for each answer.
+- For an unverified submission, check the actual percentage on the original heatmap before continuing. A platform restriction, graded exercise or CAPTCHA stops the task.
+- If background processing stalls, check that Edge is running and the course tab is still open. Browser or device sleep may suspend the task.
 
-See the [JSON examples](README.md#json-示例) for both files. Copy the identifiers and round from the corresponding export. Use whole option text rather than its letter. If Ollama returns HTTP 403, add this extension's exact `chrome-extension://<extension-id>` origin to the Ollama server's `OLLAMA_ORIGINS`, keeping existing authorized origins, then restart the server. The ID is shown on `edge://extensions/`. If the task pauses, check the course page and the popup status before resuming.
-
-Use synthetic data when reporting problems publicly. Check that you have permission to share course content before uploading exports to an AI service.
-
-## Scope
-
-This project is for software development research, technical exchange, and explicitly authorized ungraded practice. Follow applicable laws, platform terms, course rules, and academic integrity requirements. Do not use it for unauthorized exams, graded assessments, cheating, or other prohibited activity. AI answers and future platform compatibility are not guaranteed. The project has no official affiliation with Zhihuishu or related educational institutions. It is provided under the [MIT license](LICENSE). The [disclaimer](DISCLAIMER.md) does not replace authorization or exclude liability that cannot lawfully be excluded.
-
-See [contributing](CONTRIBUTING.md), the [security policy](SECURITY.md), and [sources](NOTICE.md).
+This project is for software development research, technical exchange, and explicitly authorized ungraded practice. Follow applicable rules and academic integrity requirements. Use for unauthorized exams, graded assessments, or cheating is prohibited. The extension is independent of Zhihuishu and related educational institutions. It is provided under the [MIT license](LICENSE). [Disclaimer](DISCLAIMER.md) · [Source attribution](NOTICE.md)

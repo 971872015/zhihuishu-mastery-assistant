@@ -1,24 +1,23 @@
-
 'use strict';
-const $ = id=>document.getElementById(id);
+const $ = id => document.getElementById(id);
+const exchange = id => document.querySelector('[data-id="'+id+'"]');
 let activeTab;
 let scope;
 let autoStatus;
+let communityStatus;
 let refreshing = false;
-let modelReady = false;
-let discovered = false;
-let modelSave = Promise.resolve();
+let pendingAction = false;
+let pickingAnswerFile = false;
+
 const labels = {idle:'待开始',running:'自动答题中',waiting:'等待导入答案',paused:'已暂停',stopped:'已停止',complete:'已完成'};
 const message = text => { $('msg').textContent = text; };
 const consent = () => ({consent:$('auto-consent').checked,consentCourse:autoStatus?.course});
-async function call(kind,args = {}) {
+
+async function call(kind, args = {}) {
   const response = await chrome.runtime.sendMessage({kind,tabId:activeTab,...args});
   if (!response || response.error) throw Error(response?.error || '后台暂不可用');
   return response.value;
 }
-const options = globalThis.MSAAutoOptions.mount(document,(action,args)=>call('auto-'+action,{...consent(),...args}),{
-  changed:()=>refresh(),message,selectionChanged:()=>autoStatus && showAuto(autoStatus)
-});
 
 function showAuto(value) {
   autoStatus = value;
@@ -27,140 +26,166 @@ function showAuto(value) {
   const state = run?.state;
   const batch = run?.batch;
   const stage = batch?.stage;
-  options.update(run,{scope,canExchange:ready && phase==='mastery' && !occupied && (owned || checked)});
-  const chat = options.selected().mode==='chat';
+  const remaining = stage==='remaining';
+  const waiting = stage==='ready' || remaining;
+  const canExchange = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked) && waiting;
+  const done = Object.keys(run?.done || {}).length;
+  const pending = run?.pendingPoints?.length;
   $('auto-summary').textContent = occupied ? '另一个标签页正在运行' : !ready ? '等待打开获准课程' :
     state==='running' && stage==='scan' ? '正在扫描' :
-    state==='waiting' && stage==='remaining' ? '等待补充答案' : labels[state] || '待开始';
+    state==='waiting' && remaining ? '等待补充答案' : labels[state] || '待开始';
   $('current-point').textContent = run?.active?.name || (ready ? '当前无正在处理的知识点' : '请打开课程的掌握度热力图');
   $('course-size').textContent = run?.courseTotal || batch?.total ? '课程 '+(run.courseTotal || batch.total)+' 项' : '';
-  $('scanned-count').textContent = batch?.scanned ?? (chat ? '0' : '—');
-  $('done-count').textContent = Object.keys(run?.done || {}).length;
+  $('scanned-count').textContent = batch?.scanned ?? 0;
+  $('done-count').textContent = done;
   $('remaining-count').textContent = batch?.remaining ?? 0;
-  const pending = run?.pendingPoints?.length;
+  $('local-count').textContent = Math.max(0,(batch?.matched ?? 0)-(batch?.communityHits ?? 0));
+  $('community-count').textContent = batch?.communityHits ?? 0;
+  $('unknown-count').textContent = batch?.unknown ?? 0;
   $('run-note').textContent = [value.blocked || run?.note,pending ? '待核实 '+pending+' 项' : ''].filter(Boolean).join(' · ');
-  $('auto-consent').disabled = !ready || occupied;
-  $('auto-batch-start').hidden = !chat;
-  $('auto-batch-start').disabled = !ready || !checked || occupied || Boolean(run?.active?.intent) || Boolean(batch) ||
-    (phase!=='mastery' && !(run?.mode==='chat' && run.active)) || (run?.mode==='api' && state==='running');
-  $('auto-start').disabled = !ready || occupied || !checked || state==='complete' ||
-    (owned && ['running','waiting'].includes(state)) || (chat && state==='idle');
-  $('auto-start').classList.toggle('primary',!chat || state==='paused' || state==='stopped');
-  $('auto-pause').disabled = occupied || !['running','waiting'].includes(state);
-  $('auto-stop').disabled = occupied || !['running','waiting','paused'].includes(state);
+  $('auto-consent').disabled = !ready || occupied || pendingAction;
+  $('auto-batch-start').disabled = pendingAction || !ready || !checked || occupied || Boolean(run?.active?.intent) ||
+    Boolean(batch && stage!=='done') || phase!=='mastery' || state==='running';
+  $('auto-start').disabled = pendingAction || !ready || occupied || !checked || state==='complete' ||
+    (owned && state==='running') || state==='idle';
+  $('auto-start').classList.toggle('primary',state==='paused' || state==='stopped');
+  $('auto-pause').disabled = pendingAction || occupied || !['running','waiting'].includes(state);
+  $('auto-stop').disabled = pendingAction || occupied || !['running','waiting','paused'].includes(state);
+  const contributionReady = state==='complete' || (state==='waiting' && remaining) ||
+    (state==='paused' && !run.active);
+  $('auto-contribute').disabled = pendingAction || !ready || !run?.canContribute || occupied || (!owned && !checked) ||
+    !contributionReady;
+  $('exchange-note').textContent = remaining ? '下载本轮待补充题目，再导入对应答案。' :
+    waiting ? '下载待解答题目，再导入对应答案。' : '';
+  for (const id of ['export','import','file','raw']) exchange(id).disabled = !canExchange;
+  $('paste').hidden = !waiting;
 }
+
+function showCommunity(value) {
+  communityStatus = value;
+  const {source,version,updatedAt,count} = value || {};
+  const date = new Date(updatedAt);
+  const timestamp = updatedAt && Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
+  $('community-status').textContent = !source || !version ? '答案库尚未同步' :
+    ['答案库版本 '+version,'已缓存 '+(count ?? 0)+' 题',timestamp ? '更新于 '+timestamp : ''].filter(Boolean).join(' · ');
+}
+
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try {
     const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
     activeTab = tab?.id;
-    const [config,auto] = await Promise.all([call('get'),call('auto-ui')]);
+    const [auto,community] = await Promise.all([call('auto-ui'),call('community-status')]);
     const nextScope = JSON.stringify([activeTab,auto.course]);
     if (scope!==nextScope) {
       scope = nextScope;
       $('auto-consent').checked = Boolean(auto.owned);
     }
     showAuto(auto);
-    $('bank-summary').textContent = '本地题库 · '+config.bankCount+' 题';
-    if (!modelReady) {
-      $('model').value ||= config.settings.model;
-      $('ollama-origin').value ||= config.settings.ollamaOrigin;
-      $('timeout').value = config.settings.timeoutSec;
-      $('retry').checked = config.settings.retry;
-      modelReady = true;
-    }
-    const report = config.ollamaTest;
-    $('ollama-result').textContent = !report ? '' : report.state==='running' ? '正在诊断…' :
-      report.error || '连接成功 · '+report.model;
+    showCommunity(community);
   } catch (error) { message(error.message); }
   finally { refreshing = false; }
 }
+
 async function act(work) {
+  if (pendingAction) return;
   message('');
-  try { await work(); } catch (error) { message(error.message); }
-  await refresh();
+  pendingAction = true;
+  if (autoStatus) showAuto(autoStatus);
+  try { await work(); }
+  catch (error) { message(error.message); }
+  finally {
+    pendingAction = false;
+    if (autoStatus) showAuto(autoStatus);
+    await refresh();
+  }
 }
-function bind(id,work) {
-  $(id).onclick = ()=>act(async()=>{
-    $(id).disabled = true;
-    try { await work(); } finally { $(id).disabled = false; }
-  });
-}
+
 for (const id of ['auto-batch-start','auto-start','auto-pause','auto-stop']) {
-  bind(id,()=>call(id,{...consent(),...options.selected()}));
+  $(id).onclick = () => act(() => call(id,consent()));
 }
-$('auto-consent').onchange = ()=>autoStatus && showAuto(autoStatus);
+$('auto-consent').onchange = () => autoStatus && showAuto(autoStatus);
 
-function settings() {
-  return {ollamaOrigin:$('ollama-origin').value,model:$('model').value,timeoutSec:Number($('timeout').value),retry:$('retry').checked};
-}
-function saveModel() {
-  const next = settings();
-  modelSave = modelSave.catch(()=>{}).then(()=>call('settings',next));
-  return modelSave;
-}
-for (const id of ['ollama-origin','model','timeout','retry']) $(id).onchange = ()=>act(saveModel);
-bind('ollama-test',async()=>{
-  await saveModel();
-  const result = await call('ollama-test',settings());
-  if (result.error) throw Error(result.error);
-});
-bind('discover',async()=>{
-  $('models-status').textContent = '正在查询本机模型…';
-  try {
-    const result = await call('ollama-models');
-    if (result.error) throw Error(result.error);
-    $('models').replaceChildren(...result.models.map(model=>new Option('',model.name)));
-    $('models-status').textContent = result.models.length ? '发现 '+result.models.length+' 个模型' : '本机尚无已安装模型';
-    discovered = true;
-  } catch (error) { $('models-status').textContent = error.message; }
-});
-$('api-panel').ontoggle = ()=>{
-  if ($('api-panel').open && !discovered && !$('ollama-panel').hidden) $('discover').click();
-};
-
-function summarize({added,updated,skipped}) {
-  message('新增 '+added+' 题，更新 '+updated+' 题，重复 '+skipped+' 题');
-}
-async function search() {
-  const query = $('bank-query').value.trim();
-  if (!query) throw Error('请输入要查找的题干或选项');
-  const results = await call('bank-search',{query});
-  $('bank-results').replaceChildren(...results.map(({key,stem,answers,explanation})=>{
-    const item = document.createElement('li');
-    item.textContent = [stem,answers.join('、'),explanation].filter(Boolean).join(' · ');
-    const remove = document.createElement('button');
-    remove.textContent = '删除';
-    remove.onclick = ()=>{
-      if (remove.textContent==='删除') { remove.textContent='确认删除'; return; }
-      remove.disabled = true;
-      act(async()=>{
-        try { await call('bank-remove',{key,expected:answers}); await search(); }
-        finally { remove.disabled=false; }
-      });
-    };
-    item.append(remove);
-    return item;
-  }));
-  message(results.length ? '显示 '+results.length+' 条匹配（最多 30 条）' : '没有匹配的题目');
-}
-bind('search',search);
-bind('bank-import',async()=>{
-  const file = $('bank-file').files[0];
-  if (!file || file.size>10*1024*1024+256) throw Error('请选择约 10 MiB 以内的题库 JSON');
-  summarize(await call('bank-import',{raw:await file.text()}));
-  $('bank-file').value = '';
-});
-bind('bank-export',async()=>{
-  const data = await call('bank-export');
+function download(data, filename) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'msa-bank.json';
+  link.download = filename;
   link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),30000);
-  message('已发起下载，共 '+Object.keys(data.bank).length+' 题');
+  setTimeout(() => URL.revokeObjectURL(url),30000);
+}
+
+exchange('export').onclick = () => act(async () => {
+  const data = await call('auto-export',consent());
+  download(data,data.round>1 ? 'remaining-questions.json' : 'questions.json');
 });
+
+async function importAnswers() {
+  const file = exchange('file').files[0];
+  if (file?.size>8*1024*1024) throw Error('答案 JSON 最大 8 MiB');
+  const raw = exchange('raw').value.trim() || (file ? await file.text() : '');
+  await call('auto-import',{...consent(),raw});
+  exchange('file').value = '';
+  exchange('raw').value = '';
+  $('paste').open = false;
+  message('答案已校验，后台练习已恢复');
+}
+exchange('raw').oninput = () => {
+  if (exchange('raw').value.trim()) exchange('file').value = '';
+};
+exchange('file').onchange = () => {
+  if (exchange('file').files.length) exchange('raw').value = '';
+  if (pickingAnswerFile && exchange('file').files.length) void act(importAnswers);
+  pickingAnswerFile = false;
+};
+exchange('file').addEventListener('cancel', () => { pickingAnswerFile = false; });
+exchange('import').onclick = () => {
+  if (exchange('file').files.length || exchange('raw').value.trim()) return act(importAnswers);
+  pickingAnswerFile = true;
+  exchange('file').click();
+};
+
+for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => $(button.dataset.close).close();
+
+$('community-sync').onclick = () => {
+  $('community-source').value = communityStatus?.source || '';
+  $('community-error').textContent = '';
+  $('community-dialog').showModal();
+};
+$('community-form').onsubmit = async event => {
+  event.preventDefault();
+  const confirm = $('community-confirm');
+  if (confirm.disabled) return;
+  confirm.disabled = true;
+  $('community-error').textContent = '正在同步，请保留此弹窗…';
+  try {
+    showCommunity(await call('community-sync',{source:$('community-source').value.trim()}));
+    $('community-dialog').close();
+    message('已完成社区答案库同步');
+    await refresh();
+  } catch (error) { $('community-error').textContent = error.message; }
+  finally { confirm.disabled = false; }
+};
+
+$('auto-contribute').onclick = () => {
+  $('contribute-rights').checked = false;
+  $('contribute-error').textContent = '';
+  $('contribute-dialog').showModal();
+};
+$('contribute-form').onsubmit = async event => {
+  event.preventDefault();
+  const confirm = $('contribute-confirm');
+  if (confirm.disabled || !$('contribute-rights').checked) return;
+  confirm.disabled = true;
+  try {
+    const data = await call('auto-contribute',{...consent(),rights:true});
+    download(data,'msa-contribution.json');
+    $('contribute-dialog').close();
+    message('贡献文件已下载，可通过 GitHub PR 自愿提交');
+  } catch (error) { $('contribute-error').textContent = error.message; }
+  finally { confirm.disabled = false; }
+};
+
 refresh();
 setInterval(refresh,1500);

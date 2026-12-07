@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {performance} = require('node:perf_hooks');
 
 const [extensionArg,profileArg] = process.argv.slice(2);
-if (!extensionArg || !profileArg) throw Error('Usage: node tests/edge_ollama.cjs extension-directory new-profile');
+if (!extensionArg || !profileArg) throw Error('Usage: node tests/edge_extension.cjs extension-directory new-profile');
 const extension = fs.realpathSync(extensionArg);
 const profile = path.resolve(profileArg);
 const manifest = JSON.parse(fs.readFileSync(path.join(extension,'manifest.json'),'utf8'));
@@ -17,6 +17,7 @@ const installed = [process.env['ProgramFiles(x86)'],process.env.ProgramFiles].fi
   .map(base=>path.join(base,'Microsoft','Edge','Application','msedge.exe')).find(file=>fs.existsSync(file));
 const edge = process.env.MSA_EDGE_EXE || installed || 'msedge';
 const mode = process.env.MSA_MASTERY_MODE || 'batch';
+assert.ok(['batch','return','recovery','community'].includes(mode),'Unknown MSA_MASTERY_MODE');
 const log = (event,fields={})=>console.log(JSON.stringify({event,mode,environment:'Edge with intercepted synthetic course',...fields}));
 const sleep = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function wait(action,timeout=18000) {
@@ -103,7 +104,7 @@ async function main() {
         activate:()=>root.send('Target.activateTarget',{targetId})};
     };
     const popup = await open(origin+'/popup.html');
-    await wait(()=>evaluate(popup,'document.readyState==="complete" && Boolean(document.querySelector("#ollama-test")?.onclick)'));
+    await wait(()=>evaluate(popup,'document.readyState==="complete" && typeof refresh==="function"'));
     const send = (kind,props={})=>evaluate(popup,'chrome.runtime.sendMessage('+JSON.stringify({kind,...props})+')');
     const value = async (kind,props)=>{
       const response = await send(kind,props);
@@ -119,12 +120,17 @@ async function main() {
         clip:{x:0,y:0,width:398,height,scale:1}});
       fs.writeFileSync(path.join(dir,name+'.png'),Buffer.from(data,'base64'));
     };
-    const args = {root,profile,origin,open,popup,evaluate,wait,value,send,log,snapshot};
+    const connectWorker = async () => {
+      const {sessionId} = await root.send('Target.attachToTarget',{targetId:worker.targetId,flatten:true});
+      return transport.scope(sessionId);
+    };
+    const args = {root,profile,origin,open,popup,evaluate,wait,value,send,log,snapshot,connectWorker};
     const passes = mode==='return' ? await require('./edge_return.cjs')(args) :
-      await require('./edge_native.cjs')({...args,batchMode:mode==='batch',recoveryMode:mode==='recovery',apiMode:mode});
+      mode==='community' ? await require('./edge_community.cjs')(args) : await require('./edge_native.cjs')({...args,mode});
     log('finish',{status:'passed',passes});
   } catch (error) {
     log('finish',{status:'failed',error:error.message});
+    if (error.stack) process.stderr.write(error.stack+'\n');
     if (stderr) process.stderr.write(stderr);
     process.exitCode = 1;
   } finally {

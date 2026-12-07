@@ -18,6 +18,7 @@ module.exports = async ({root,profile,open,popup,evaluate,wait,value,log,snapsho
 const home=${JSON.stringify(home)};
 const ids=${JSON.stringify(points.map(p=>p.id))};
 const group=${JSON.stringify(group)};
+const extra=${JSON.stringify(points.at(-1))};
 const main=document.querySelector('main');
 const trace=entry=>sessionStorage.trace=JSON.stringify([...JSON.parse(sessionStorage.trace||'[]'),entry]);
 const scores=JSON.parse(sessionStorage.scores||'{}');
@@ -43,8 +44,9 @@ function heatmap(){
   },280);
 }
 function exam(id){
+  const practice = id===extra.id ? [extra,...group.slice(1)] : group;
   main.innerHTML='<div class="exam"><div class="header"><div>测试题目</div><div class="right"><div class="submit">提交</div>'+
-    '<div class="close-btn"><img alt="" width="18" height="18"></div></div></div><div class="left-box">'+group.map(({question:q},i)=>{
+    '<div class="close-btn"><img alt="" width="18" height="18"></div></div></div><div class="left-box">'+practice.map(({question:q},i)=>{
       const type={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
       return '<div class="exam-item" '+(i?'hidden':'')+'><div>'+type+'</div><div>'+(i+1)+'、</div><div>'+q.stem+'</div>'+q.options.map(o=>
         '<div><label><input name="q'+i+'" type="'+(q.type==='multi'?'checkbox':'radio')+'" value="'+o.text+'">'+
@@ -65,7 +67,7 @@ function exam(id){
   main.querySelector('img').onclick=()=>{trace({type:'exam-close',id});history.back();};
   main.querySelector('.submit').onclick=()=>{
     const correct=fields.filter((field,i)=>JSON.stringify([...field.querySelectorAll('input:checked')].map(x=>x.value).sort())===
-      JSON.stringify(group[i].answers.slice().sort())).length;
+      JSON.stringify(practice[i].answers.slice().sort())).length;
     trace({type:'submit',id,correct});
     window.msaResult(id,correct);
   };
@@ -125,13 +127,14 @@ trace({type:'load',path:location.pathname});display();
   assert.equal(scanned.filter(row=>row.type==='exam-close').length,7);
   assert.equal(scanned.filter(row=>row.type==='submit').length,0);
   const data=await value('auto-export',props);
-  const bank=new Map(group.map(row=>[C.key(row.question),row.answers]));
+  const bank=new Map([...group,points.at(-1)].map(row=>[C.key(row.question),row.answers]));
   const correct=Object.fromEntries(data.questions.map(q=>[q.id,bank.get(C.key({...q,options:q.options.map(text=>({text}))}))]));
-  const answers={schema:2,courseId,batchId:data.batchId,round:data.round,points:data.points.map(point=>({pointId:point.id,
+  const answers={schema:2,courseId:data.courseId,batchId:data.batchId,round:data.round,points:data.points.map(point=>({pointId:point.id,
     answers:point.questionIds.map(questionId=>({questionId,answers:correct[questionId]}))}))};
   const bad=answers.points.find(row=>row.pointId===data.points.find(point=>point.name===points[6].id).id);
-  const badQuestion=data.questions.find(q=>q.id===bad.answers[0].questionId);
-  bad.answers[0].answers=[badQuestion.options.find(text=>!bad.answers[0].answers.includes(text))];
+  const badQuestion=data.questions.find(q=>q.stem===points.at(-1).question.stem);
+  const badAnswer=bad.answers.find(row=>row.questionId===badQuestion.id);
+  badAnswer.answers=[badQuestion.options.find(text=>!badAnswer.answers.includes(text))];
   await evaluate(tab,'window.blockMsaOpen(); true');
   await value('auto-import',{...props,raw:JSON.stringify(answers)});
   const key='auto-v2:course:'+courseId;

@@ -9,12 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = (
     "manifest.json", "worker.js", "popup.html", "popup.js", "ui.css",
     "core.js", "study.js", "native-course.js", "automation.js", "auto-worker.js",
-    "auto-options.js", "auto-batch.js", "batch-download.html", "batch-download.js",
-    "answer-api.js", "ollama.js", "bank.js",
+    "auto-batch.js", "batch-download.html", "batch-download.js", "bank.js", "community.js",
     *(f"icons/{size}.png" for size in (16, 32, 48, 128)),
 )
 TEXT = {"INSTALL.md": ROOT / "docs" / "INSTALL.md"}
-TEXT.update({name: ROOT / name for name in ("LICENSE", "NOTICE.md", "DISCLAIMER.md")})
+TEXT.update({name: ROOT / name for name in ("LICENSE", "NOTICE.md", "DISCLAIMER.md", "PRIVACY.md")})
+TEXT["DATA-FORMAT.md"] = ROOT / "docs" / "DATA-FORMAT.md"
 
 
 def main():

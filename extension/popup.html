@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="zh-CN">
 <head>
@@ -20,88 +19,71 @@
     <dl class="metrics">
       <div><dt>已扫描</dt><dd id="scanned-count">0</dd></div>
       <div><dt>已完成</dt><dd id="done-count">0</dd></div>
-      <div><dt>待补充</dt><dd id="remaining-count">0</dd></div>
+      <div><dt>待补充知识点</dt><dd id="remaining-count">0</dd></div>
+      <div><dt>本地命中题目</dt><dd id="local-count">0</dd></div>
+      <div><dt>社区命中题目</dt><dd id="community-count">0</dd></div>
+      <div><dt>未匹配题目</dt><dd id="unknown-count">0</dd></div>
     </dl>
     <p id="run-note" class="notice" role="status"></p>
   </section>
 
   <div id="auto-course">
-    <label class="field" for="answer-mode">答案提供方式</label>
-    <select id="answer-mode" data-id="mode">
-      <option value="chat">对话 AI · 批量交换 JSON</option>
-      <option value="api">API · 自动获取答案</option>
-    </select>
-
     <label class="check"><input id="auto-consent" type="checkbox" disabled> 当前课程允许自动化，本练习不计分</label>
-    <div class="actions main-actions">
+    <div class="actions">
       <button id="auto-batch-start" class="primary" disabled>扫描全部知识点</button>
-      <button id="auto-start" disabled>开始 / 继续</button>
+      <button id="auto-start" disabled>开始或继续</button>
       <button id="auto-pause" disabled>暂停</button>
       <button id="auto-stop" disabled>停止</button>
     </div>
 
     <section data-id="exchange" class="exchange" aria-label="批量文件交换">
-      <p id="exchange-note">扫描完成后自动下载 questions.json。</p>
+      <p id="exchange-note">扫描后可下载未匹配题目。</p>
       <div class="actions">
-        <button data-id="export" disabled>导出题目</button>
-        <label class="file-button" id="answer-file-label">选择 answers.json<input data-id="file" type="file" accept=".json,application/json" disabled></label>
-        <button data-id="import" disabled>导入并继续</button>
+        <button data-id="export" disabled>下载待解答题目</button>
+        <input data-id="file" type="file" accept=".json,application/json" hidden disabled>
+        <button data-id="import" disabled>导入答案文件</button>
       </div>
-      <span id="answer-file-name" class="file-name"></span>
-      <details class="paste"><summary>粘贴答案 JSON</summary>
-        <textarea data-id="raw" rows="3" aria-label="答案 JSON"></textarea>
+      <details class="paste" id="paste" hidden>
+        <summary>粘贴答案 JSON</summary>
+        <textarea data-id="raw" rows="3" aria-label="答案 JSON" disabled></textarea>
       </details>
     </section>
   </div>
 
   <p id="msg" role="status" class="notice"></p>
 
-  <details id="api-panel" class="settings">
-    <summary>API 配置</summary>
-    <label class="field">API 提供方
-      <select data-id="provider">
-        <option value="ollama">本机 Ollama</option>
-        <option value="compatible">OpenAI 兼容 API</option>
-      </select>
-    </label>
-    <div id="ollama-panel">
-      <label class="field" for="ollama-origin">本机地址</label>
-      <input type="url" id="ollama-origin" placeholder="http://127.0.0.1:11434">
-      <label class="field" for="model">Ollama 模型</label>
-      <input type="text" id="model" list="models" spellcheck="false">
-      <datalist id="models"></datalist>
-      <div class="actions"><button id="discover">刷新模型</button><button id="ollama-test">预热并诊断</button></div>
-      <p id="models-status" role="status"></p>
-      <p id="ollama-result" role="status"></p>
+  <section class="community" aria-label="社区答案库">
+    <p id="community-status" class="secondary">答案库尚未同步</p>
+    <div class="actions">
+      <button id="community-sync">同步社区答案库</button>
+      <button id="auto-contribute" disabled>贡献答案</button>
     </div>
-    <div data-id="config" hidden>
-      <label class="field">Base URL <input data-id="base" type="url" placeholder="https://example.com/v1"></label>
-      <label class="field">模型 <input data-id="model" spellcheck="false"></label>
-      <label class="field">API Key <input data-id="key" type="password" autocomplete="off"></label>
-      <label class="check"><input data-id="clear" type="checkbox"> 清除已保存的 Key</label>
-      <button data-id="save">保存配置</button>
-    </div>
-  </details>
+  </section>
 
-  <details class="settings">
-    <summary id="bank-summary">本地题库</summary>
-    <label class="field" for="bank-query">查找题目或选项</label>
-    <div class="actions"><input id="bank-query" type="search" maxlength="100"><button id="search">搜索</button></div>
-    <ul id="bank-results"></ul>
-    <label class="field" for="bank-file">题库 JSON</label>
-    <input id="bank-file" type="file" accept=".json,application/json">
-    <div class="actions"><button id="bank-import">导入题库</button><button id="bank-export">导出题库</button></div>
-  </details>
-
-  <details class="settings">
-    <summary>高级设置</summary>
-    <label class="field" for="timeout">单次请求超时（10–25 秒）</label>
-    <input id="timeout" type="number" min="10" max="25">
-    <label class="check"><input type="checkbox" id="retry"> 临时请求故障重试一次</label>
-  </details>
+  <dialog id="community-dialog" aria-labelledby="community-title">
+    <form id="community-form">
+      <h2 id="community-title">同步社区答案库</h2>
+      <label class="field" for="community-source">公共 GitHub 仓库</label>
+      <input type="url" id="community-source" placeholder="https://github.com/owner/mastery-community-bank" maxlength="200" autocomplete="off" spellcheck="false" required>
+      <p class="secondary">下载仓库的公开指纹数据并保存在本机。请选择你信任的仓库。</p>
+      <p id="community-error" role="status" class="notice"></p>
+      <div class="actions dialog-actions">
+        <button type="button" data-close="community-dialog">取消</button><button type="submit" class="primary" id="community-confirm">同步</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="contribute-dialog" aria-labelledby="contribute-title">
+    <form id="contribute-form">
+      <h2 id="contribute-title">导出答案贡献</h2>
+      <p>仅导出结果已核验的题目及答案指纹。文件会下载到本机，之后可由你自行通过 GitHub PR 提交。</p>
+      <label class="check"><input id="contribute-rights" type="checkbox" required> 我确认有权分享这些数据，并会遵守社区库的贡献条款。</label>
+      <p id="contribute-error" role="status" class="notice"></p>
+      <div class="actions dialog-actions">
+        <button type="button" data-close="contribute-dialog">取消</button><button type="submit" class="primary" id="contribute-confirm">下载贡献文件</button>
+      </div>
+    </form>
+  </dialog>
 </main>
-<script src="answer-api.js"></script>
-<script src="auto-options.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

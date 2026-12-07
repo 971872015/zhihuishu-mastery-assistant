@@ -3,6 +3,7 @@
 const MSAChatBatch = (() => {
   const C = globalThis.MSA;
   const Bank = globalThis.MSABank;
+  const Community = globalThis.MSACommunity;
   const encoder = new TextEncoder();
   const inputLimit = 8 * 1024 * 1024;
 
@@ -17,28 +18,69 @@ const MSAChatBatch = (() => {
   }
 
   function create() {
-    return {id:crypto.randomUUID(),stage:'scan',round:1,total:0,points:{},questions:{},answers:{}};
+    return {id:crypto.randomUUID(),privateExchange:true,stage:'scan',round:1,total:0,points:{},questions:{},answers:{}};
   }
 
   async function catalog(batch, active) {
-    const entries = await Promise.all(Object.values(active.scanned).map(async ({key,question}) => {
-      const bytes = await crypto.subtle.digest('SHA-256',encoder.encode(key));
-      const id = Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
-      return [id,question];
-    }));
+    const entries = await Promise.all(Object.values(active.scanned).map(async ({question}) =>
+      [await Community.questionId(question),question]));
     const questionIds = [...new Set(entries.map(([id])=>id))];
     const questions = {...batch.questions,...Object.fromEntries(entries)};
-    const point = {name:active.name,questionIds};
+    const point = {...batch.points[active.id],name:active.name,questionIds};
     return {batch:{...batch,questions,points:{...batch.points,[active.id]:point}},entries};
   }
 
-  function exchange(batch, courseId) {
+  function sources(legacy, certified, community) {
+    const memo = new Map();
+    async function saved(id, question) {
+      if (certified[id] === null) return null;
+      const local = await Community.materialize(certified[id],question) || C.valid(question,legacy[C.key(question)]?.answers);
+      const remote = await Community.materialize(community.get(id),question);
+      if (local && remote && !Bank.sameAnswers(local,remote)) return null;
+      return remote ? {answers:remote,source:'community'} : local && {answers:local,source:'bank'};
+    }
+    return async (batch, point, id, question) => {
+      const imported = C.valid(question,batch.answers[point]?.[id]);
+      if (batch.points[point]?.review?.includes(id)) return imported && {answers:imported,source:'chat'};
+      if (!memo.has(id)) memo.set(id,saved(id,question));
+      return await memo.get(id) || (imported && {answers:imported,source:'chat'});
+    };
+  }
+
+  async function summarize(batch, lookup) {
+    const states = new Map();
+    const missing = {};
+    await Promise.all(Object.entries(batch.points).map(async ([point,row])=>{
+      const absent = await Promise.all(row.questionIds.map(async id=>{
+        const answer = await lookup(batch,point,id,batch.questions[id]);
+        const previous = states.get(id);
+        if (!answer || previous === undefined || (previous !== null && answer.source === 'community')) {
+          states.set(id,answer?.source ?? null);
+        }
+        return answer ? null : id;
+      }));
+      const unknown = [...new Set(absent.filter(Boolean))];
+      if (unknown.length) missing[point] = unknown;
+    }));
+    const counts = {matched:0,unknown:0,communityHits:0};
+    for (const source of states.values()) {
+      if (source) counts.matched++;
+      else counts.unknown++;
+      if (source === 'community') counts.communityHits++;
+    }
+    return {...batch,missing,counts};
+  }
+
+  function exchange(batch) {
+    const courseId = batch.id;
     const remaining = batch.stage === 'remaining';
     if (!remaining && batch.stage !== 'ready') throw Error('请先完成本轮扫描或答题');
-    const points = Object.entries(batch.points).filter(([,point])=>!remaining || point.issue).map(([id,point])=>({
-      id,name:point.name,questionIds:remaining ? point.issue.questionIds : point.questionIds,
-      ...(point.issue ? {reason:point.issue.reason} : {})
-    }));
+    const points = [];
+    for (const [id,point] of Object.entries(batch.points)) {
+      const questionIds = remaining ? point.issue?.questionIds : batch.missing?.[id];
+      if (questionIds?.length) points.push({id,name:point.name,questionIds,...(point.issue ? {reason:point.issue.reason} : {})});
+    }
+    if (!points.length) throw Error('没有待解答题目，可以开始或继续');
     const ids = new Set(points.flatMap(point=>point.questionIds));
     const questions = [...ids].map(id=>{
       const {stem,type,options} = batch.questions[id];
@@ -59,7 +101,8 @@ const MSAChatBatch = (() => {
 
   function importAnswers(batch, courseId, raw) {
     const data = parse(raw);
-    if (data?.schema !== 2 || data.courseId !== courseId || data.batchId !== batch.id || data.round !== batch.round ||
+    const scope = data?.courseId === batch.id || (!batch.privateExchange && data?.courseId === courseId);
+    if (data?.schema !== 2 || !scope || data.batchId !== batch.id || data.round !== batch.round ||
         !Array.isArray(data.points) || !data.points.length) throw Error('答案的课程、批次或轮次与本次导出不符');
     const answers = {...batch.answers};
     const seen = new Set();
@@ -83,21 +126,21 @@ const MSAChatBatch = (() => {
       answers[id] = pointAnswers;
     }
     const points = Object.fromEntries(Object.entries(batch.points).map(([id,point])=>[
-      id, seen.has(id) ? {name:point.name,questionIds:point.questionIds} : point
+      id, seen.has(id) ? {...point,issue:undefined} : point
     ]));
     return {...batch,stage:'answer',answers,points,exportPending:false};
   }
 
-  async function download(batch, courseId) {
+  async function download(batch) {
     const page = 'batch-download.html';
     const contexts = await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[chrome.runtime.getURL(page)]});
     if (!contexts.length) await chrome.offscreen.createDocument({url:page,reasons:['BLOBS'],
       justification:'Create a local question JSON download when the extension popup is closed.'});
     const filename = batch.stage === 'remaining' ? 'remaining-questions.json' : 'questions.json';
-    const text = JSON.stringify(exchange(batch,courseId),null,2);
+    const text = JSON.stringify(exchange(batch),null,2);
     const reply = await chrome.runtime.sendMessage({kind:'batch-download-file',filename,text});
     if (!reply?.started) throw Error('下载页面未响应');
   }
 
-  return {parse,create,catalog,exchange,importAnswers,download};
+  return {create,catalog,sources,summarize,exchange,importAnswers,download};
 })();
