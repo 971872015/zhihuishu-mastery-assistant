@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict');const c=require('../extension/core.js');
+const q=c.parse('艺术定义问题\n测试题目\n单选题\n1、以下哪些表达符合题意？\nA.\n形式主义\nB. 表现主义\nC. 自然主义\n上一题\n下一题\n答题卡\n客观题\n1\n2\n已作答\n未作答')[0];
+assert.equal(q.type,'single');assert.equal(q.options.length,3);assert.equal(q.options[1].text,'表现主义');
+assert.deepEqual(c.valid(q,['表现主义']),['表现主义']);assert.equal(c.valid(q,['B']),null);assert.equal(c.valid(q,['表现主义','形式主义']),null);
+assert.equal(c.key(q),c.key({...q,options:[{key:'A',text:'表现主义'},{key:'B',text:'形式主义'},{key:'C',text:'自然主义'}]}));
+const r=c.parse('测试题推荐\n单选题\nNaN、\n艺术是什么？\nA. 技能\nB. 表达\n参考答案：B\n答案解析：\n测试解释')[0];assert.deepEqual(c.fromReference(r),['表达']);assert.equal(r.index,null);
+const m=c.parse('多选题\n3、哪些？\nA. 甲\nB. 乙\nC. 丙\n参考答案：AC')[0];assert.deepEqual(c.fromReference(m),['甲','丙']);assert.equal(c.valid(m,['甲','甲']),null);
+assert.equal(c.fromReference({...m,reference:'答案可能为A'}),null);
+assert.equal(c.state('测试题目\n答题卡'),'exam');assert.equal(c.state('测试题目\n答题卡\n你还有 5 道题未作答，是否提交？'),'incomplete');assert.equal(c.state('总题数\n5\n已答对\n0'),'result');
+console.log('PASS: 12 core assertions (parser, type, matching, validation, states)');

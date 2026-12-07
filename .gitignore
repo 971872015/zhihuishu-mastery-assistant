@@ -1,0 +1,33 @@
+
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.env
+.env.*
+*.local
+*.local.*
+*.pem
+*.key
+*.pfx
+*.crx
+*.zip
+*.log
+*.jsonl
+*.har
+exports/
+dist/
+profile/
+profiles/
+qa/
+downloads/
+screenshots-local/
+**/Cookies
+**/Login Data
+**/Local State
+questions*.json
+answers*.json
+remaining-questions*.json
+msa-bank*.json
+*secrets*.json
+*.sha256

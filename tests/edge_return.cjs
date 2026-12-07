@@ -1,0 +1,189 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const C = require('../extension/core');
+const F = require('./fixture');
+
+module.exports = async ({root,profile,open,popup,evaluate,wait,value,log,snapshot}) => {
+  const points = F.course().slice(0,7);
+  const group = points.slice(0,5);
+  const courseId = 'msa006returnfixture';
+  const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+courseId;
+  const downloads = path.join(profile,'download-check');
+  fs.mkdirSync(downloads);
+  await root.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  const page = `<!doctype html><meta charset="utf-8"><main class="main-container"></main><script>
+const home=${JSON.stringify(home)};
+const ids=${JSON.stringify(points.map(p=>p.id))};
+const group=${JSON.stringify(group)};
+const main=document.querySelector('main');
+const trace=entry=>sessionStorage.trace=JSON.stringify([...JSON.parse(sessionStorage.trace||'[]'),entry]);
+const scores=JSON.parse(sessionStorage.scores||'{}');
+let blockOpen=false;
+window.blockMsaOpen=(blocked=true)=>{blockOpen=blocked;};
+function heatmap(){
+  main.innerHTML='<h1>掌握度热力图</h1><div>'+ids.length+' 知识点总数</div>';
+  setTimeout(()=>{
+    main.insertAdjacentHTML('beforeend',ids.map(id=>'<li class="item-box"><div class="item-box-name">'+id+'</div></li>'+
+      '<div class="mastery-box-custom-popover" hidden><div class="custom-content"><strong class="name">'+id+'</strong>'+
+      '<div class="text"><span>'+(scores[id]?.mastery||0)+'%</span><button>提升掌握度</button></div></div></div>').join(''));
+    trace({type:'ready'});
+    for(const [i,tile] of [...main.querySelectorAll('.item-box-name')].entries()){
+      const id=ids[i],popup=tile.parentElement.nextElementSibling;
+      tile.onmouseenter=()=>{popup.hidden=false;};
+      popup.querySelector('button').onclick=()=>{
+        if(blockOpen) return;
+        trace({type:'open',id});
+        history.pushState(null,'','/exam?name='+id+'&knowledgeId='+id+'&recruitAndCourseId=${courseId}');
+        exam(id);
+      };
+    }
+  },280);
+}
+function exam(id){
+  main.innerHTML='<div class="exam"><div class="header"><div>测试题目</div><div class="right"><div class="submit">提交</div>'+
+    '<div class="close-btn"><img alt="" width="18" height="18"></div></div></div><div class="left-box">'+group.map(({question:q},i)=>{
+      const type={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
+      return '<div class="exam-item" '+(i?'hidden':'')+'><div>'+type+'</div><div>'+(i+1)+'、</div><div>'+q.stem+'</div>'+q.options.map(o=>
+        '<div><label><input name="q'+i+'" type="'+(q.type==='multi'?'checkbox':'radio')+'" value="'+o.text+'">'+
+        (q.type==='judge'?'':o.key+'. ')+o.text+'</label></div>').join('')+'</div>';
+    }).join('')+'</div><div class="up-btn disabled">上一题</div><div class="next-btn">下一题</div>'+
+    '<aside class="answer-card">答题卡<div class="list">'+group.map((_,i)=>'<div class="item '+(i===0?'active':'')+'">'+(i+1)+'</div>').join('')+'</div></aside></div>';
+  const fields=[...main.querySelectorAll('.exam-item')],card=[...main.querySelectorAll('.item')];
+  const prev=main.querySelector('.up-btn'),next=main.querySelector('.next-btn');
+  let index=0;
+  const turn=direction=>{
+    const target=index+direction;
+    if(target<0||target>=fields.length) return;
+    fields[index].hidden=true;card[index].classList.remove('active');index=target;
+    fields[index].hidden=false;card[index].classList.add('active');
+    prev.classList.toggle('disabled',index===0);next.classList.toggle('disabled',index===fields.length-1);
+  };
+  prev.onclick=()=>turn(-1);next.onclick=()=>turn(1);
+  main.querySelector('img').onclick=()=>{trace({type:'exam-close',id});history.back();};
+  main.querySelector('.submit').onclick=()=>{
+    const correct=fields.filter((field,i)=>JSON.stringify([...field.querySelectorAll('input:checked')].map(x=>x.value).sort())===
+      JSON.stringify(group[i].answers.slice().sort())).length;
+    trace({type:'submit',id,correct});
+    window.msaResult(id,correct);
+  };
+}
+window.msaResult=(id,correct)=>{
+  scores[id]={correct,mastery:correct/group.length*100};sessionStorage.scores=JSON.stringify(scores);
+  history.pushState(null,'','/pointOfMastery/c/r/'+id+'/map/exam?nodeName='+id+'&recruitAndCourseId=${courseId}');
+  result(id);
+};
+function result(id){
+  main.innerHTML='<div class="point light"><div class="backup"><div class="backup-icon"><svg width="40" height="40" viewBox="0 0 40 40"><path d="M24 20H14" stroke="#604FFD"/></svg></div><div class="backup-title">'+id+'</div></div>'+
+    '<div class="point-main"><div class="charts-label-rate">0%</div><div class="charts-label-title">掌握度</div>'+
+    '<div class="line1-count"><div class="line1-count-total"><div class="line1-count-total-title">总题数</div><div class="line1-count-total-num">0</div></div>'+
+    '<div class="line1-count-total"><div class="line1-count-total-title">已答对</div><div class="line1-count-total-num">0</div></div></div></div></div>';
+  main.querySelector('.backup-icon').onclick=()=>{trace({type:'arrow',id});if(id!==ids[2])history.go(-2);};
+  setTimeout(()=>{
+    const nums=main.querySelectorAll('.line1-count-total-num');
+    nums[0].textContent=group.length;nums[1].textContent=scores[id].correct;
+    main.querySelector('.charts-label-rate').textContent=scores[id].mastery+'%';
+  },320);
+}
+function display(){
+  if(location.pathname==='/study/mastery') return heatmap();
+  const q=new URL(location.href).searchParams;
+  if(location.pathname==='/exam') return exam(q.get('knowledgeId'));
+  result(q.get('nodeName'));
+}
+window.onpopstate=()=>{trace({type:'history',path:location.pathname});display();};
+trace({type:'load',path:location.pathname});display();
+</script>`;
+  const tab=await open('about:blank');
+  tab.on('Fetch.requestPaused',async event=>{
+    const requestId=event.requestId;
+    if (event.request.url!==home) return tab.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
+    return tab.send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'},
+      {name:'Content-Security-Policy',value:"default-src 'none'; script-src 'unsafe-inline'"}],body:Buffer.from(page).toString('base64')});
+  });
+  await tab.send('Fetch.enable',{patterns:[{urlPattern:'*'}]});
+  await tab.send('Page.navigate',{url:home});
+  await tab.activate();
+  const tabId=await wait(()=>evaluate(popup,`chrome.tabs.query({}).then(tabs=>tabs.find(tab=>tab.url===${JSON.stringify(home)})?.id)`));
+  const props={tabId,consent:true,consentCourse:courseId};
+  const read=async()=> (await value('auto-ui',props)).run;
+  const trace=()=>evaluate(tab,'JSON.parse(sessionStorage.trace)');
+  await wait(async()=>(await value('auto-ui',props)).ready);
+  await wait(()=>evaluate(popup,'refresh().then(()=>!document.querySelector("#auto-consent").disabled)'));
+  await snapshot('ready');
+  await value('auto-batch-start',props);
+  await wait(async()=>{
+    const run=await read();
+    if(run.state==='paused') throw Error(run.note);
+    return run.batch?.stage==='ready';
+  },50000);
+  await wait(()=>evaluate(popup,'refresh().then(()=>document.querySelector("#auto-summary").textContent.includes("等待导入答案"))'));
+  await snapshot('batch');
+  const scanned=await trace();
+  assert.equal(scanned.filter(row=>row.type==='exam-close').length,7);
+  assert.equal(scanned.filter(row=>row.type==='submit').length,0);
+  const data=await value('auto-export',props);
+  const bank=new Map(group.map(row=>[C.key(row.question),row.answers]));
+  const correct=Object.fromEntries(data.questions.map(q=>[q.id,bank.get(C.key({...q,options:q.options.map(text=>({text}))}))]));
+  const answers={schema:2,courseId,batchId:data.batchId,round:data.round,points:data.points.map(point=>({pointId:point.id,
+    answers:point.questionIds.map(questionId=>({questionId,answers:correct[questionId]}))}))};
+  const bad=answers.points.find(row=>row.pointId===data.points.find(point=>point.name===points[6].id).id);
+  const badQuestion=data.questions.find(q=>q.id===bad.answers[0].questionId);
+  bad.answers[0].answers=[badQuestion.options.find(text=>!bad.answers[0].answers.includes(text))];
+  await evaluate(tab,'window.blockMsaOpen(); true');
+  await value('auto-import',{...props,raw:JSON.stringify(answers)});
+  const key='auto-v2:course:'+courseId;
+  const storage=()=>evaluate(popup,`chrome.storage.local.get(${JSON.stringify(key)}).then(row=>row[${JSON.stringify(key)}])`);
+  await value('auto-pause',props);
+  const saved=await storage();
+  const first=data.points.find(point=>point.name===points[0].id);
+  const positions=Object.fromEntries(group.map((row,i)=>{
+    const key=C.key(row.question);
+    return [i+1,{key,question:{...row.question,options:row.question.options.map(({text})=>({text}))}}];
+  }));
+  const active={id:first.id,name:first.name,attempt:1,total:5,knowledge:first.name,intent:'prior-recorded-submit',result:null,
+    scanned:positions,answers:Object.fromEntries(group.map(row=>[C.key(row.question),{source:'chat',answers:row.answers}]))};
+  const paused={...saved,state:'paused',active,note:'旧版停在结果页'};
+  await evaluate(popup,`chrome.storage.local.set(${JSON.stringify({[key]:paused})}).then(()=>true)`);
+  await evaluate(tab,`window.msaResult(${JSON.stringify(first.name)},5); true`);
+  await wait(async()=>(await value('auto-ui',props)).phase==='result');
+  await evaluate(tab,'window.blockMsaOpen(false); true');
+  await value('auto-start',{...props,mode:'chat'});
+
+  // This point's arrow intentionally does nothing. Its real result must already be persisted before fallback.
+  const third=data.points.find(point=>point.name===points[2].id);
+  const atFallback=await wait(async()=>{
+    const run=await storage();
+    if(run.state==='paused') throw Error(run.note);
+    return run.active?.id===third.id && run.active.result && run;
+  },45000);
+  assert.equal(atFallback.active.result.mastery,100);
+  assert.equal(atFallback.active.result.correct,5);
+  assert.equal(atFallback.done[third.id],undefined);
+  const end=await wait(async()=>{
+    const run=await storage();
+    if(run.state==='paused') throw Error(run.note);
+    return run.batch.stage==='remaining' && run;
+  },70000).catch(async error=>{throw Error(error.message+' '+JSON.stringify({run:(await read()).note,trace:(await trace()).slice(-15)}));});
+  assert.equal(Object.keys(end.done).length,6);
+  assert.equal(end.done[first.id].correct,5);
+  assert.equal(end.done[first.id].intent,'prior-recorded-submit');
+  assert.ok(Object.values(end.done).every(row=>row.mastery===100 && row.result.mastery===100));
+  const last=data.points.find(point=>point.name===points[6].id);
+  assert.match(end.batch.points[last.id].issue.reason,/仅答对 4\/5/);
+  const after=(await trace()).slice(scanned.length);
+  assert.deepEqual(after.filter(row=>row.type==='submit').map(row=>row.id),points.slice(1).map(point=>point.id));
+  assert.ok(!after.some(row=>row.type==='arrow' && row.id===first.name));
+  assert.ok(after.some(row=>row.type==='arrow' && row.id===third.name));
+  assert.ok(after.some(row=>row.type==='load' && row.path==='/study/mastery'));
+  assert.ok(after.some(row=>row.type==='history' && row.path==='/study/mastery'));
+  for (const [index,row] of after.entries()) if (row.type==='open') assert.equal(after[index-1]?.type,'ready');
+  assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
+  await wait(()=>fs.existsSync(path.join(downloads,'remaining-questions.json')));
+  log('msa006_return_pass',{nativeExamClose:7,resumeFromResult:true,consecutiveFullLoops:5,mastered:6,
+    nativeArrow:true,browserBack:true,savedHeatmapFallback:true,resultCommittedBeforeReturn:true,waitedForHeatmapCards:true,
+    lowScoreExported:true,duplicateSubmissions:0});
+  return 1;
+};

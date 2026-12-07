@@ -1,0 +1,430 @@
+/* Runs authorized practice in the course tab. */
+(() => {
+'use strict';
+const C = globalThis.MSA;
+const Study = globalThis.MSAStudy;
+const Native = globalThis.MSANativeCourse;
+const idPattern = /^[a-zA-Z0-9][\w-]{0,127}$/;
+
+function visible(element) {
+  return Boolean(element?.isConnected && element.getClientRects().length &&
+    !element.closest('[hidden],[inert],[aria-hidden="true"]') && getComputedStyle(element).visibility === 'visible');
+}
+function actionable(element) {
+  return visible(element) && !element.matches(':disabled,[aria-disabled="true"]');
+}
+function inspect() {
+  const course = Study.courseId(location.href);
+  return course && window===window.top ? Native.inspect(course) : null;
+}
+
+function questions(surface, batch = false) {
+  const {fields,total,page} = Native.form(surface.root);
+  if (!fields.length || !Number.isInteger(total) || total < 1 || total > 50 ||
+      (fields.length !== total && fields.length !== 1)) throw Error('答题表单未完整显示');
+  const result = fields.map((field, index) => {
+    const [question, extra] = C.parse(field.innerText);
+    if (!question || extra || !Number.isInteger(question.index) || question.index < 1 || question.index > total ||
+        (fields.length === total && question.index !== index+1) || (page && question.index !== page) ||
+        !['single','multi','judge'].includes(question.type)) {
+      throw Error('无法唯一识别第 ' + (index+1) + ' 题');
+    }
+    const type = question.type === 'multi' ? 'checkbox' : 'radio';
+    const inputs = [...field.querySelectorAll('input[type=radio],input[type=checkbox]')].filter(actionable);
+    const options = question.options.map(option => {
+      const matches = inputs.filter(input => input.type === type && [...input.labels].some(label => {
+        const text = C.norm(label.innerText);
+        if (!visible(label)) return false;
+        return question.type === 'judge' ? text === option.text :
+          text.match(/^([A-H])[.、]\s*(.*)$/)?.slice(1).every((part,i)=>part === [option.key,option.text][i]);
+      }));
+      if (matches.length !== 1) throw Error('选项控件无法唯一匹配');
+      return {input:matches[0], press:matches[0].closest('label'), text:option.text};
+    });
+    if (inputs.length !== options.length || new Set(options.map(option=>option.input)).size !== inputs.length) {
+      throw Error('题目存在多余或重复的选项控件');
+    }
+    return {question, key:C.key(question), options};
+  });
+  if (!batch && new Set(result.map(row=>row.key)).size !== fields.length) throw Error('同组存在不可区分的重复题');
+  return {rows:result,total,paged:fields.length!==total};
+}
+
+const validScore = ({correct,total}, expected) => total===expected && Number.isInteger(correct) && correct>=0 && correct<=total;
+function validMasteryCards({list,total}) {
+  const ids = list.map(card=>card.id);
+  return ids.length>0 && ids.length<=2000 && ids.length===total && new Set(ids).size===ids.length && ids.every(id=>idPattern.test(id));
+}
+
+function reached(surface, target) {
+  const {course,phase,point} = surface.view;
+  if (course !== target.course || phase !== target.phase || point !== target.point) return false;
+  // A question panel or its answer card can update before the rest of the view.
+  try {
+    if (phase === 'exam') {
+      const {rows,total,paged} = questions(surface,target.batch);
+      if (!target.question) return true;
+      const {index,fromKey,key} = target.question;
+      const [row] = rows;
+      return paged && total === target.total && row.question.index === index && (target.batch || row.key !== fromKey) && (!key || row.key === key);
+    }
+    if (phase === 'result') {
+      return validScore(Native.result(surface.root),target.total);
+    }
+    if (phase==='mastery') return !surface.view.loading && validMasteryCards(Native.cards(surface.root));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function call(kind, view, fields = {}) {
+  const response = await chrome.runtime.sendMessage({kind:'auto-' + kind,view,href:location.href,...fields});
+  if (!response || response.error) throw Error(response?.error || '后台暂不可用');
+  return response.value;
+}
+
+function mount() {
+  let scanSession;
+  let examPoint;
+  let busy = false;
+  let queued = false;
+  let nextPoll = 0;
+  let navigation;
+  let resultWait;
+  let masteryLoadingSince;
+  let missingMasterySince;
+  let scopeMissingSince;
+  let scopeReported = false;
+  const current = surface => {
+    const now = inspect();
+    return now?.root === surface.root && now.view.allowed && now.view.course === surface.view.course &&
+      now.view.phase === surface.view.phase && now.view.point === surface.view.point;
+  };
+  async function can(surface, run) {
+    return current(surface) && await call('can', surface.view, {revision:run.revision}) && current(surface);
+  }
+  function expectNavigation(surface, run, target) {
+    navigation = {...target,course:surface.view.course,revision:run.revision,until:Date.now()+10000};
+  }
+  async function navigate(button, surface, run, target, stillExpected = () => true) {
+    if (!button) throw Error('缺少可唯一识别的页面按钮');
+    if (!await can(surface, run) || !actionable(button) || !stillExpected()) return false;
+    expectNavigation(surface,run,target);
+    button.click();
+    return true;
+  }
+  async function settle(surface, read) {
+    const until = Date.now()+4000;
+    while (current(surface)) {
+      if (read()) return true;
+      if (Date.now()>=until) break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    return false;
+  }
+  async function mastery(surface, run, send) {
+    const {list,total} = Native.cards(surface.root);
+    const ids = list.map(card=>card.id);
+    if (surface.view.loading || !validMasteryCards({list,total})) {
+      masteryLoadingSince ??= Date.now();
+      if (Date.now()-masteryLoadingSince < 8000) return;
+      throw Error('知识点清单不完整或标识重复');
+    }
+    masteryLoadingSince = undefined;
+    const pending = new Set(run.pendingPoints);
+    for (const {id,mastery} of list) {
+      if (pending.has(id) && mastery===100) {
+        if (await send('heatmap',{id,mastery})) queued = true;
+        return;
+      }
+    }
+    const unknown = list.filter(card=>card.mastery===null).map(card=>card.id);
+    const eligible = list.filter(card=>card.mastery!==null && card.mastery<100).map(card=>card.id);
+    const excluded = new Set([...(run.batch?.excluded || []),...pending]);
+    const id = run.active?.id || eligible.find(id=>!excluded.has(id));
+    if (!id) {
+      if (unknown.length) {
+        missingMasterySince ??= Date.now();
+        if (Date.now()-missingMasterySince < 8000) return;
+      }
+      const completed = await send('finish',{ids,eligible,unknown});
+      if (completed?.batch?.exportPending) queued = true;
+      return;
+    }
+    missingMasterySince = undefined;
+    const card = list[ids.indexOf(id)];
+    const mastery = card?.mastery ?? null;
+    if (run.active && mastery===100) {
+      const next = await send('heatmap',{id,mastery});
+      if (next && !next.active) queued = true;
+      return;
+    }
+    if (run.active?.returning) {
+      if (await send('batch-returned',{id,mastery})) queued = true;
+      return;
+    }
+    if (run.active && (run.active.result || run.active.intent || mastery===null)) {
+      const next = await send('heatmap',{id,mastery});
+      if (next?.state==='running' && !next.active) queued = true;
+      return;
+    }
+    if (!await send('claim',{id,mastery:card.mastery,name:card.name,courseTotal:total})) return;
+    if (!await can(surface,run)) return;
+    const button = await Native.openControl(card,()=>current(surface));
+    if (current(surface)) await navigate(button,surface,run,{phase:'exam',point:id,batch:Boolean(run.batch),note:'进入所选知识点题组'});
+  }
+  async function exam(surface, run, send) {
+    const {root,view} = surface;
+    let active = run.active;
+    if (active?.id !== view.point) throw Error('当前答题页与持久化知识点不一致');
+    if (active.returning) {
+      await returnToMastery(surface,run);
+      return;
+    }
+    if (active.intent) {
+      return recoverResult(surface,run);
+    }
+    if (C.state(root.innerText) === 'incomplete') throw Error('页面提示未答完，已暂停');
+    const readPage = () => questions(surface,Boolean(run.batch));
+    const {rows,total,paged} = readPage();
+    const keys = rows.map(row=>row.key);
+    const page = rows[0].question.index;
+    const matchesPage = candidate => candidate.total === total && candidate.rows.length === keys.length &&
+      candidate.rows.every((row,index)=>row.key === keys[index] && row.question.index === rows[index].question.index);
+    const samePage = () => {
+      try { return matchesPage(readPage()); } catch { return false; }
+    };
+    const turn = (direction, stillExpected = samePage) => {
+      const index = page + direction;
+      return navigate(Native.button(root,direction < 0 ? 'prev' : 'next'),surface,run,{
+        phase:'exam',point:view.point,total,batch:Boolean(run.batch),question:{index,fromKey:keys[0],key:active.scanned[index]?.key},
+        note:'第 '+page+' 题 → 第 '+index+' 题'
+      },stillExpected);
+    };
+    const scanned = await send('scan',{total,scanSession,rows:rows.map(({question})=>({index:question.index,question}))});
+    if (!scanned) throw Error('题目编号或内容发生变化，未提交');
+    active = scanned.active;
+    const missing = Array.from({length:total},(_,i)=>i+1).find(index=>!active.scanned[index]);
+    if (missing) {
+      await turn(missing < page ? -1 : 1);
+      return;
+    }
+    if (run.batch && !active.batchReady) {
+      const prepared = await send('batch-prepare');
+      if (!prepared) return;
+      active = prepared.active;
+      if (active.returning) {
+        await returnToMastery(surface,run);
+        return;
+      }
+    }
+    const previous = active.verified || {};
+    if ((active.total && active.total !== total) ||
+        rows.some(({question,key})=>Object.hasOwn(previous,question.index) && previous[question.index] !== key)) {
+      throw Error('答题期间题目发生变化');
+    }
+    if (paged && page > 1 && !Object.hasOwn(previous,page-1)) {
+      await turn(-1);
+      return;
+    }
+    for (const [index,row] of Object.entries(active.scanned)) {
+      if (active.answers[row.key]) continue;
+      const result = await send('solve',{index:Number(index),key:row.key});
+      if (!result || !current(surface)) return;
+      if (result.error) throw Error(result.error);
+      if (!await send('answer',{index:Number(index),...result})) return;
+      active.answers[row.key] = result;
+    }
+    if (!await can(surface, run)) return;
+    const currentPage = () => {
+      try {
+        const candidate = readPage();
+        return matchesPage(candidate) ? candidate : null;
+      } catch { return null; }
+    };
+    const selected = () => currentPage()?.rows.every(row=>row.options.every(({input,text})=>
+      Native.selected(input) === active.answers[row.key].answers.includes(text)));
+    async function selectionFailed(index) {
+      const reason = '第 '+index+' 题选中状态未能核实';
+      const next = await send('selection-failed',{reason});
+      if (next?.active?.returning) await returnToMastery(surface,run);
+    }
+    for (const [index,row] of rows.entries()) {
+      const answers = C.valid(row.question, active.answers[row.key].answers);
+      if (!answers) throw Error('题库或本机模型返回的答案无法校验');
+      for (const {text} of row.options) {
+        const desired = answers.includes(text);
+        const option = () => currentPage()?.rows[index].options.find(candidate=>candidate.text===text);
+        const state = () => {
+          const currentOption = option();
+          return currentOption ? Native.selected(currentOption.input) : null;
+        };
+        if (row.question.type!=='multi' && !desired) continue;
+        if (!await settle(surface,()=>state()!==null)) return selectionFailed(row.question.index);
+        if (state()===desired) continue;
+        if (!await can(surface,run)) return;
+        const control = option();
+        if (!control || !actionable(control.input) || !actionable(control.press)) return selectionFailed(row.question.index);
+        const before = Native.selected(control.input);
+        if (before===desired) continue;
+        if (before===null) return selectionFailed(row.question.index);
+        control.press.click();
+        if (!await settle(surface,()=>state()===desired)) return selectionFailed(row.question.index);
+      }
+    }
+    if (!await settle(surface,selected)) return selectionFailed(page);
+    const updated = await send('verify',{rows:rows.map(({question,key})=>[question.index,key]),total});
+    if (!updated) throw Error('题号或已校验选项与断点不一致');
+    const verification = updated.active.verified;
+    if (paged && page < total) {
+      await turn(1,selected);
+      return;
+    }
+    const completeCard = ()=>Native.completeCard(root,active);
+    if (!await settle(surface,completeCard)) return selectionFailed(page);
+    const submit = Native.button(root,'submit');
+    if (!submit) throw Error('无法唯一识别提交按钮');
+    const orderedKeys = Array.from({length:total},(_,index)=>verification?.[index+1]);
+    if (!orderedKeys.every(Boolean)) throw Error('题组存在未经核对的题目');
+    const ready = () => completeCard() && selected();
+    if (!ready() || !actionable(submit) || !await can(surface,run)) return;
+    const intent = await send('intent');
+    if (intent && !await navigate(submit,surface,run,{phase:'result',point:view.point,total,note:'等待提交结果'},ready)) {
+      await send('cancel-intent',{intent});
+    }
+  }
+  async function result(surface, run, send) {
+    const {view} = surface;
+    const active = run.active?.id===view.point ? run.active : null;
+    if (!Object.hasOwn(run.done,view.point) && !active?.result) {
+      const score = Native.result(surface.root);
+      const expected = active?.total ?? (run.pendingPoints?.includes(view.point) ? score.total : undefined);
+      if (!validScore(score,expected)) return recoverResult(surface,run);
+      const next = await send('result',score);
+      if (!next) throw Error('结果页与待确认的提交不一致');
+    }
+    await returnToMastery(surface,run);
+  }
+  async function recoverResult(surface, run, expired = false) {
+    const {active} = run;
+    if (!active?.intent || active.id!==surface.view.point) return;
+    if (resultWait?.intent!==active.intent) resultWait = {intent:active.intent,since:Date.now()};
+    if (expired || Date.now()-resultWait.since>=7000) await returnToMastery(surface,run);
+  }
+  async function returnToMastery(surface, run, step = 0) {
+    const {root,view} = surface;
+    const target = {phase:'mastery',point:null,note:'返回掌握度热力图'};
+    if (await can(surface,run)) {
+      if (Study.courseId(run.home) !== view.course || new URL(run.home).pathname !== '/study/mastery') {
+        throw Error('缺少已授权课程的原生热力图地址');
+      }
+      if (step===0 && view.phase!=='mastery') {
+        const back = Native.masteryBack(root,run.home);
+        if (back && await navigate(back,surface,run,{...target,returnStep:1,note:'点击原生返回'})) return;
+      }
+      if (step<=1 && view.phase!=='mastery' && Native.historyReturns(run.home,1)) {
+        expectNavigation(surface,run,{...target,returnStep:2,note:'浏览器后退'});
+        history.back();
+        return;
+      }
+      if (step>2) throw Error('已尝试返回，仍未读取到本课程的完整掌握度热力图');
+      expectNavigation(surface,run,{...target,returnStep:3,note:'打开已保存的掌握度热力图'});
+      location.assign(run.home);
+    }
+  }
+  async function tick() {
+    if (busy || Date.now() < nextPoll) return;
+    const surface = inspect();
+    if (surface && !surface.view.allowed) {
+      nextPoll = Date.now()+1500;
+      if (!scopeReported) {
+        scopeReported = true;
+        call('scope-lost',null,{reason:surface.view.blocked}).catch(()=>{scopeReported=false;});
+      }
+      return;
+    }
+    if (!surface) {
+      if (!Study.courseId(location.href)) return;
+      scopeMissingSince ??= Date.now();
+      if (!scopeReported && Date.now()-scopeMissingSince >= 10000) {
+        scopeReported = true;
+        call('scope-lost',null).catch(()=>{scopeReported=false;});
+      }
+      return;
+    }
+    scopeMissingSince = undefined;
+    scopeReported = false;
+    if (surface.view.phase === 'exam' && surface.view.point!==examPoint) {
+      examPoint = surface.view.point;
+      scanSession = crypto.randomUUID();
+    } else if (['mastery','result'].includes(surface.view.phase)) examPoint = null;
+    busy = true;
+    let run;
+    try {
+      run = await call('state',surface.view);
+      if (run?.state === 'waiting' && run.batch?.exportPending && surface.view.phase === 'mastery' && current(surface)) {
+        await call('batch-download',surface.view);
+      }
+      if (run?.state !== 'running' || !current(surface)) {
+        nextPoll = Date.now()+1500;
+        return;
+      }
+      if (navigation) {
+        const returningAfterSubmit = navigation.phase==='result' && surface.view.phase==='mastery';
+        if (navigation.revision !== run.revision || navigation.course !== surface.view.course || returningAfterSubmit || reached(surface,navigation)) {
+          navigation = undefined;
+        } else {
+          if (Date.now() >= navigation.until) {
+            if (navigation.phase==='result' && run.active?.intent && run.active.id===surface.view.point) {
+              navigation = undefined;
+              await recoverResult(surface,run,true);
+              return;
+            }
+            if (navigation.returnStep) {
+              const step = navigation.returnStep;
+              navigation = undefined;
+              await returnToMastery(surface,run,step);
+              return;
+            }
+            throw Error('操作后未观察到预期状态（'+navigation.note+'）');
+          }
+          return;
+        }
+      }
+      const send = (kind, fields) => current(surface) ? call(kind,surface.view,{revision:run.revision,...fields}) : null;
+      const steps = {mastery,exam,result,'pending-result':(surface,run)=>recoverResult(surface,run)};
+      await steps[surface.view.phase](surface, run, send);
+    } catch (error) {
+      nextPoll = Date.now()+1000;
+      if (run?.state === 'running' && current(surface)) {
+        try {
+          await call('fail',surface.view,{revision:run.revision,reason:error.message});
+        } catch {}
+      }
+    } finally {
+      busy = false;
+      if (queued) { queued = false; queueMicrotask(tick); }
+    }
+  }
+  function wake() {
+    nextPoll = 0;
+    if (busy) queued = true;
+    else tick();
+  }
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (message?.kind === 'auto-probe') reply(inspect()?.view || null);
+    if (message?.kind === 'auto-wake') wake();
+  });
+  const observer = new MutationObserver(records => {
+    if (records.some(record=>record.target===document.body ||
+        record.target.closest?.('.left-box,.answer-card,.main-container,.point'))) wake();
+  });
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,characterData:true,
+    attributeFilter:['data-msa-graded','data-msa-restricted','hidden','class','style']});
+  setInterval(tick,1000);
+  wake();
+}
+mount();
+})();

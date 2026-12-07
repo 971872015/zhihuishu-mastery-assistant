@@ -1,0 +1,107 @@
+
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>掌握度学习助手</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<main>
+  <header class="brand">
+    <img src="icons/48.png" alt="" width="38" height="38">
+    <div><h1>掌握度学习助手</h1><p>仅用于获准的非计分练习</p></div>
+  </header>
+
+  <section class="status" aria-label="运行进度">
+    <div class="status-row"><strong id="auto-summary" role="status">正在读取课程</strong><span id="course-size"></span></div>
+    <p id="current-point" class="point">在掌握度热力图上开始</p>
+    <dl class="metrics">
+      <div><dt>已扫描</dt><dd id="scanned-count">0</dd></div>
+      <div><dt>已完成</dt><dd id="done-count">0</dd></div>
+      <div><dt>待补充</dt><dd id="remaining-count">0</dd></div>
+    </dl>
+    <p id="run-note" class="notice" role="status"></p>
+  </section>
+
+  <div id="auto-course">
+    <label class="field" for="answer-mode">答案提供方式</label>
+    <select id="answer-mode" data-id="mode">
+      <option value="chat">对话 AI · 批量交换 JSON</option>
+      <option value="api">API · 自动获取答案</option>
+    </select>
+
+    <label class="check"><input id="auto-consent" type="checkbox" disabled> 当前课程允许自动化，本练习不计分</label>
+    <div class="actions main-actions">
+      <button id="auto-batch-start" class="primary" disabled>扫描全部知识点</button>
+      <button id="auto-start" disabled>开始 / 继续</button>
+      <button id="auto-pause" disabled>暂停</button>
+      <button id="auto-stop" disabled>停止</button>
+    </div>
+
+    <section data-id="exchange" class="exchange" aria-label="批量文件交换">
+      <p id="exchange-note">扫描完成后自动下载 questions.json。</p>
+      <div class="actions">
+        <button data-id="export" disabled>导出题目</button>
+        <label class="file-button" id="answer-file-label">选择 answers.json<input data-id="file" type="file" accept=".json,application/json" disabled></label>
+        <button data-id="import" disabled>导入并继续</button>
+      </div>
+      <span id="answer-file-name" class="file-name"></span>
+      <details class="paste"><summary>粘贴答案 JSON</summary>
+        <textarea data-id="raw" rows="3" aria-label="答案 JSON"></textarea>
+      </details>
+    </section>
+  </div>
+
+  <p id="msg" role="status" class="notice"></p>
+
+  <details id="api-panel" class="settings">
+    <summary>API 配置</summary>
+    <label class="field">API 提供方
+      <select data-id="provider">
+        <option value="ollama">本机 Ollama</option>
+        <option value="compatible">OpenAI 兼容 API</option>
+      </select>
+    </label>
+    <div id="ollama-panel">
+      <label class="field" for="ollama-origin">本机地址</label>
+      <input type="url" id="ollama-origin" placeholder="http://127.0.0.1:11434">
+      <label class="field" for="model">Ollama 模型</label>
+      <input type="text" id="model" list="models" spellcheck="false">
+      <datalist id="models"></datalist>
+      <div class="actions"><button id="discover">刷新模型</button><button id="ollama-test">预热并诊断</button></div>
+      <p id="models-status" role="status"></p>
+      <p id="ollama-result" role="status"></p>
+    </div>
+    <div data-id="config" hidden>
+      <label class="field">Base URL <input data-id="base" type="url" placeholder="https://example.com/v1"></label>
+      <label class="field">模型 <input data-id="model" spellcheck="false"></label>
+      <label class="field">API Key <input data-id="key" type="password" autocomplete="off"></label>
+      <label class="check"><input data-id="clear" type="checkbox"> 清除已保存的 Key</label>
+      <button data-id="save">保存配置</button>
+    </div>
+  </details>
+
+  <details class="settings">
+    <summary id="bank-summary">本地题库</summary>
+    <label class="field" for="bank-query">查找题目或选项</label>
+    <div class="actions"><input id="bank-query" type="search" maxlength="100"><button id="search">搜索</button></div>
+    <ul id="bank-results"></ul>
+    <label class="field" for="bank-file">题库 JSON</label>
+    <input id="bank-file" type="file" accept=".json,application/json">
+    <div class="actions"><button id="bank-import">导入题库</button><button id="bank-export">导出题库</button></div>
+  </details>
+
+  <details class="settings">
+    <summary>高级设置</summary>
+    <label class="field" for="timeout">单次请求超时（10–25 秒）</label>
+    <input id="timeout" type="number" min="10" max="25">
+    <label class="check"><input type="checkbox" id="retry"> 临时请求故障重试一次</label>
+  </details>
+</main>
+<script src="answer-api.js"></script>
+<script src="auto-options.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+
+name: Browser extension checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  edge:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Unit tests
+        run: node --test tests/*.test.js
+      - name: Build and extract the release ZIP
+        run: |
+          python scripts/package.py --output "$env:RUNNER_TEMP/msa.zip"
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/msa.zip" -DestinationPath "$env:RUNNER_TEMP/msa-release"
+      - name: Edge result return and continuous practice
+        env:
+          MSA_MASTERY_MODE: return
+        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-return"
+      - name: Edge full-course JSON exchange
+        env:
+          MSA_MASTERY_MODE: batch
+        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-batch"
+      - name: Edge checkpoint recovery
+        env:
+          MSA_MASTERY_MODE: recovery
+        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-recovery"
+      - name: Edge OpenAI-compatible API
+        env:
+          MSA_MASTERY_MODE: compatible
+        run: node tests/edge_ollama.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-compatible"
