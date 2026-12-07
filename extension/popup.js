@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const exchange = id => document.querySelector('[data-id="'+id+'"]');
+const defaultCommunitySource = 'https://github.com/971872015/mastery-community-bank';
 let activeTab;
 let scope;
 let autoStatus;
@@ -149,7 +150,7 @@ exchange('import').onclick = () => {
 for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => $(button.dataset.close).close();
 
 $('community-sync').onclick = () => {
-  $('community-source').value = communityStatus?.source || '';
+  $('community-source').value = communityStatus?.source || defaultCommunitySource;
   $('community-error').textContent = '';
   $('community-dialog').showModal();
 };

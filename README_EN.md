@@ -1,6 +1,6 @@
 # Mastery Study Assistant
 
-[简体中文](README.md) · [Data formats](docs/DATA-FORMAT.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · [Download v1.4.0 prerelease ZIP](https://github.com/971872015/zhihuishu-mastery-assistant/releases/download/v1.4.0/mastery-study-assistant-v1.4.0.zip) · [Data formats](docs/DATA-FORMAT.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
 
 An Edge extension for explicitly authorized, ungraded knowledge-point practice on Zhihuishu. It scans the mastery heatmap, matches saved answers and optional community data on your device, then verifies actual mastery after submission. Use an answer file for unmatched questions. Running the extension requires no model installation or paid API.
 
@@ -14,7 +14,7 @@ Screenshots show the installed extension on a synthetic course.
 ## Install and use
 
 1. Extract the ZIP. In Edge, open `edge://extensions/`, enable Developer mode, and choose **Load unpacked**. Select the extracted folder with `manifest.json`, or `extension/` when using source code.
-2. If you have a trusted public community bank, choose **Sync community answer bank** and enter its public GitHub repository URL. The separate data project has no default source configured on first use. The last successful sync remains available offline.
+2. Choose **Sync community answer bank** to opt in. You can review the default source or enter another trusted public repository. The last successful sync remains available offline. [Community answer bank](https://github.com/971872015/mastery-community-bank)
 3. Open and refresh the mastery heatmap of an authorized ungraded course. Confirm permission and choose **Scan all knowledge points**. Scanning reads the questions before any answers are submitted. Fully matched batches can proceed automatically. To check for new matches after updating the community bank while waiting for answers, choose **Start or continue**.
 4. For unmatched questions, use the generated `questions.json` and its `answerFormat`. Share it with a service only if you have permission. Import the returned `answers.json` by selecting a file or pasting its JSON. Practice resumes after validation.
 5. The extension verifies the platform's actual mastery percentage, records 100% results, and returns to the heatmap. Address unmatched, new, conflicting or low-scoring groups with `remaining-questions.json`. Results that cannot be verified are flagged for review.
@@ -23,7 +23,7 @@ The popup can close and you can switch tabs while Edge and the course tab stay o
 
 ## Contribute or correct answers
 
-After a completed run, choose **Contribute answers**, confirm that you have the right to share the data, and save the fingerprint file. Review the data project's CC0 1.0 terms and open a GitHub PR yourself with the JSON file in `contributions/`. Its maintainers review authorization and conflicts before promoting entries into the public shards. Use the data project's reporting channels for corrections or removal requests. Keep course text and identifying information out of public reports. [Data formats](docs/DATA-FORMAT.md) · [Contributing](CONTRIBUTING.md)
+After a completed run, choose **Contribute answers**, confirm that you have the right to share the data, and save the fingerprint file. Review the data project's CC0 1.0 terms and open a GitHub PR yourself with the JSON file in `contributions/`. Its maintainers review authorization and conflicts before promoting entries into the public shards. Use the data project's reporting channels for corrections or removal requests. Keep course text and identifying information out of public reports. [Community contribution guide](https://github.com/971872015/mastery-community-bank/blob/main/CONTRIBUTING.md) · [Report a correction](https://github.com/971872015/mastery-community-bank/issues/new) · [Data formats](docs/DATA-FORMAT.md)
 
 ## Troubleshooting
 

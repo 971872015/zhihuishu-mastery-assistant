@@ -1,6 +1,6 @@
 # 掌握度学习助手
 
-[English](README_EN.md) · [安装说明](docs/INSTALL.md) · [数据格式](docs/DATA-FORMAT.md) · [隐私说明](PRIVACY.md)
+[English](README_EN.md) · [下载 v1.4.0 预发行 ZIP](https://github.com/971872015/zhihuishu-mastery-assistant/releases/download/v1.4.0/mastery-study-assistant-v1.4.0.zip) · [安装说明](docs/INSTALL.md) · [数据格式](docs/DATA-FORMAT.md) · [隐私说明](PRIVACY.md)
 
 面向明确获准自动化的智慧树非计分知识点练习。扩展扫描掌握度热力图，优先用本地答案和可选的社区答案库匹配题目。你可以将待解答题目交给对话 AI，再导入答案文件。扩展运行所需的答案都在浏览器本地匹配，无需安装模型或购买 API 服务。
 
@@ -14,7 +14,7 @@
 ## 安装和使用
 
 1. 解压发行 ZIP，打开 Edge 的 `edge://extensions/`，开启开发人员模式，然后选择「加载解压缩的扩展」和含 `manifest.json` 的目录。从源码安装时选择 `extension/`。
-2. 如有可信的公共社区库，点「同步社区答案库」，填入它的公开 GitHub 仓库地址。社区库属于独立项目，首次使用时没有默认来源。可随时手动同步，离线时会使用最近一次成功缓存。
+2. 点「同步社区答案库」可按需下载默认社区库。同步前可检查来源，也可改用其他可信公共库。离线时继续使用最近一次成功缓存。 [社区答案库](https://github.com/971872015/mastery-community-bank)
 3. 打开获准自动化的非计分课程掌握度热力图，刷新页面，勾选课程授权并点「扫描全部知识点」。扫描阶段只读取题组。扫描完成后，已知答案齐全时可以直接处理。存在未匹配题目时，可使用下载的 `questions.json`。若等待期间同步了新版本，可点「开始或继续」以重新匹配。
 4. 有权向所选服务分享课程内容时，把待解答 JSON 交给对话 AI 并让它按文件中的 `answerFormat` 返回 `answers.json`。点「导入答案文件」或使用粘贴入口，导入通过后自动继续。
 5. 等待扩展核验实际掌握度并返回热力图。经核实达到 100% 的知识点记为完成。漏答、新题、冲突或低分题组可使用 `remaining-questions.json` 集中补充。结果不明确时会标记待核实。
@@ -23,7 +23,7 @@ Edge 和课程标签页保持打开时，可以关闭扩展弹窗和切换标签
 
 ## 贡献与纠错
 
-完成练习后，可以点「贡献答案」。确认有权分享后，扩展把经过结果核验的题目指纹及答案指纹导出到本机。审阅导出内容并确认有权按社区项目的 CC0 1.0 条款贡献后，将文件放入目标库的 `contributions/` 后自行发起 GitHub PR。维护者在纳入公开分片前检查授权、重复项及冲突。纠错或删除请求请通过社区项目的反馈渠道提交，避免在公开议题中贴出原题或个人信息。 [贡献说明](CONTRIBUTING.md) · [数据格式](docs/DATA-FORMAT.md)
+完成练习后，可以点「贡献答案」。确认有权分享后，扩展把经过结果核验的题目指纹及答案指纹导出到本机。审阅导出内容并确认有权按社区项目的 CC0 1.0 条款贡献后，将文件放入目标库的 `contributions/` 后自行发起 GitHub PR。维护者在纳入公开分片前检查授权、重复项及冲突。纠错或删除请求请通过社区项目的反馈渠道提交，避免在公开议题中贴出原题或个人信息。 [社区贡献说明](https://github.com/971872015/mastery-community-bank/blob/main/CONTRIBUTING.md) · [纠错入口](https://github.com/971872015/mastery-community-bank/issues/new) · [数据格式](docs/DATA-FORMAT.md)
 
 ## 常见问题
 

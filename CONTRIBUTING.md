@@ -22,4 +22,4 @@ node tests/edge_extension.cjs extension (Join-Path $env:TEMP ('msa-return-' + [g
 
 从扩展的「贡献答案」导出结果已核验的指纹文件。确认自己拥有分享及按 CC0 1.0 授权的权利，将文件放入独立社区库的 `contributions/` 目录，然后按其贡献指南创建 PR。维护者在纳入公开分片前核查格式、重复项、冲突和授权。纠错或删除时，请按社区库的流程报告指纹，避免公开课程原题、身份证明或登录信息。
 
-Code contributions belong in the extension repository. Answer contributions use a user-initiated PR in the separate data repository. Use authorized fingerprint files and synthetic reproductions. Follow the community repository's license and reporting process.
+Code contributions belong in the extension repository. Answer contributions use a user-initiated PR in the separate data repository. Use authorized fingerprint files and synthetic reproductions. Follow the community repository's license and reporting process. [社区贡献与纠错 / Community contribution and correction](https://github.com/971872015/mastery-community-bank/blob/main/CONTRIBUTING.md)
