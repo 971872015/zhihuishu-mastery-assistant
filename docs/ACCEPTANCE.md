@@ -9,7 +9,7 @@ node --test tests/*.test.js
 work=$(mktemp -d)
 python3 scripts/package.py --output "$work/candidate.zip"
 python3 -m zipfile -e "$work/candidate.zip" "$work/candidate"
-export MSA_BROWSER_EXE=/path/to/chromium
+export MSA_BROWSER_EXE=/path/to/chrome-for-testing
 for mode in install batch return recovery community controls login speed; do
   MSA_MASTERY_MODE="$mode" node tests/edge_extension.cjs "$work/candidate" "$work/$mode" || exit 1
 done
@@ -34,7 +34,7 @@ node scripts/check.mjs
 | 测试范围 | 核验方式 |
 | --- | --- |
 | 安装、升级、扩展权限 | 从 ZIP 解压安装，检查弹窗和后台加载。对比原地更新前后的浏览器存储，检查权限和站点范围。 |
-| 知识点识别和全课扫描 | 模拟热力图、真实样式的答题控件和复用的翻页组件。校验扫描、知识点和题目覆盖。 |
+| 知识点识别和全课扫描 | 模拟热力图、真实样式的答题控件和复用的翻页组件。校验扫描、知识点和题目覆盖，以及免考标记的识别和冲突处理。 |
 | JSON 与答案匹配 | 检查导出范围，导入有效、错配和重复数据，核验已知答案、补充轮次以及冲突处理。 |
 | 自动作答、核验和返回 | 记录合成页面实际点击及提交，核对得分、热力图 100% 和连续处理。延后渲染结果和热力图，检查返回回退及断点。 |
 | 后台、暂停、继续和停止 | 浏览器切换活动标签页，核对在途动作、已完成任务和未完成断点。 |

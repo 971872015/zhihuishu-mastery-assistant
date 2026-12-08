@@ -14,7 +14,7 @@ RUNTIME = (
     *(f"icons/{size}.png" for size in (16, 32, 48, 128)),
 )
 TEXT = {"INSTALL.md": ROOT / "docs" / "INSTALL.md"}
-TEXT.update({name: ROOT / name for name in ("LICENSE", "NOTICE.md", "DISCLAIMER.md", "PRIVACY.md")})
+TEXT.update({name: ROOT / name for name in ("LICENSE", "NOTICE.md", "DISCLAIMER.md", "PRIVACY.md", "CHANGELOG.md")})
 TEXT["DATA-FORMAT.md"] = ROOT / "docs" / "DATA-FORMAT.md"
 
 
