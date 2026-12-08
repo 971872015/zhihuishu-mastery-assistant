@@ -150,7 +150,7 @@ const MSAChatBatch = (() => {
     if (!contexts.length) await chrome.offscreen.createDocument({url:page,reasons:['BLOBS'],
       justification:'Create a local question JSON download when the extension popup is closed.'});
     const filename = batch.stage === 'remaining' ? 'remaining-questions.json' : 'questions.json';
-    const text = JSON.stringify(exchange(batch),null,2);
+    const text = JSON.stringify(exchange(batch));
     const reply = await chrome.runtime.sendMessage({kind:'batch-download-file',filename,text});
     if (!reply?.started) throw Error('下载页面未响应');
   }
