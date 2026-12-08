@@ -106,7 +106,17 @@
 
   async function synchronize(value, previous, fetcher = fetch) {
     const target = source(value);
-    const signal = AbortSignal.timeout(25000);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(Error('社区库下载超时，请重试')), 25000);
+    try {
+      return await downloadCatalog(target,previous,controller.signal,fetcher);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  }
+
+  async function downloadCatalog(target, previous, signal, fetcher) {
     const data = json(await readBytes(target.raw+'catalog.json',catalogLimit,signal,fetcher));
     if (!exact(data,['schema','version','shards']) || data.schema !== 1 ||
         !Number.isSafeInteger(data.version) || data.version < 1 ||
@@ -138,6 +148,7 @@
         result[name] = row;
       }
     }
+    signal.throwIfAborted();
     return {source:target.url,version:data.version,identity,updatedAt:new Date().toISOString(),shards:result};
   }
 

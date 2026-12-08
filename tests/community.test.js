@@ -63,3 +63,48 @@ test('sync rejects obsolete or malicious catalogs without requesting unrelated h
   await assert.rejects(Community.synchronize(source,null,()=>new Response(duplicate)),/JSON/);
   await assert.rejects(Community.synchronize(source,null,()=>new Response(' '.repeat(33 * 1024))),/大小/);
 });
+
+test('a failed shard cancels sibling downloads and leaves the previous cache usable for retry', async () => {
+  const {id,item,name,shard,catalog} = await fixture();
+  const cached = await Community.synchronize(source,null,url=>new Response(url.endsWith('/catalog.json') ? catalog(1) : shard));
+  const otherName = name === 'ff' ? 'fe' : 'ff';
+  const nextCatalog = JSON.stringify({schema:1,version:2,shards:{[name]:'1'.repeat(64),[otherName]:'2'.repeat(64)}});
+  let siblingSignal;
+  let siblingCanceled = false;
+  let requests = 0;
+  const failing = async (url,{signal}) => {
+    requests++;
+    if (url.endsWith('/catalog.json')) return new Response(nextCatalog);
+    if (url.endsWith('/'+name+'.json')) return new Response(null,{status:503});
+    siblingSignal = signal;
+    return new Promise((resolve,reject) => {
+      signal.addEventListener('abort',()=>{
+        siblingCanceled = true;
+        reject(signal.reason);
+      },{once:true});
+    });
+  };
+  await assert.rejects(Community.synchronize(source,cached,failing),/503/);
+  assert.equal(requests,3);
+  assert.equal(siblingSignal.aborted,true);
+  assert.equal(siblingCanceled,true);
+  assert.deepEqual(Community.index(cached).get(id),item);
+  const withdrawn = JSON.stringify({schema:1,version:2,shards:{}});
+  const refreshed = await Community.synchronize(source,cached,()=>new Response(withdrawn));
+  assert.equal(refreshed.version,2);
+  assert.equal(Community.index(refreshed).size,0);
+});
+
+test('a higher catalog version replaces a corrected answer without mutating earlier snapshots', async () => {
+  const {id,item,name,shard,catalog} = await fixture();
+  const cached = await Community.synchronize(source,null,url=>new Response(url.endsWith('/catalog.json') ? catalog(1) : shard));
+  const correction = await Community.fingerprint(id,question,['2','3']);
+  const correctedShard = JSON.stringify({schema:1,entries:[correction]});
+  const correctedCatalog = JSON.stringify({schema:1,version:2,shards:{[name]:sha(correctedShard)}});
+  const updated = await Community.synchronize(source,cached,url=>
+    new Response(url.endsWith('/catalog.json') ? correctedCatalog : correctedShard));
+  assert.deepEqual(Community.index(cached).get(id),item);
+  const answer = Community.index(updated).get(id);
+  assert.deepEqual(answer,correction);
+  assert.deepEqual((await Community.materialize(answer,question)).sort(),['2','3']);
+});
