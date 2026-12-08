@@ -10,7 +10,7 @@ work=$(mktemp -d)
 python3 scripts/package.py --output "$work/candidate.zip"
 python3 -m zipfile -e "$work/candidate.zip" "$work/candidate"
 export MSA_BROWSER_EXE=/path/to/chromium
-for mode in install batch return recovery community controls login; do
+for mode in install batch return recovery community controls login speed; do
   MSA_MASTERY_MODE="$mode" node tests/edge_extension.cjs "$work/candidate" "$work/$mode" || exit 1
 done
 ```
