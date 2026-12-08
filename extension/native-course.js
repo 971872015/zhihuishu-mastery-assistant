@@ -95,15 +95,13 @@ function cards(root) {
   }
   return {list,total:totalFrom(root.innerText)};
 }
-async function openControl(card, current) {
-  const find = () => {
-    const entries = [...card.panel.querySelectorAll('button')].filter(button=>shown(button) && !button.disabled &&
-      C.norm(button.innerText)==='提升掌握度');
-    return entries.length===1 ? entries[0] : null;
-  };
-  const alreadyOpen=find();
-  if (alreadyOpen) return alreadyOpen;
-  if (!shown(card.trigger) || !current()) return null;
+function pointButton(card) {
+  const entries = [...(card?.panel?.querySelectorAll('button') || [])].filter(button=>shown(button) && !button.disabled &&
+    C.norm(button.innerText)==='提升掌握度');
+  return entries.length===1 ? entries[0] : null;
+}
+function revealPoint(card) {
+  if (!shown(card?.trigger)) return false;
   card.trigger.scrollIntoView({block:'nearest',inline:'nearest'});
   const rect=card.trigger.getBoundingClientRect();
   const coords={clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2,view:window};
@@ -111,12 +109,7 @@ async function openControl(card, current) {
     const EventType=name.startsWith('pointer')?PointerEvent:MouseEvent;
     card.trigger.dispatchEvent(new EventType(name,{...coords,pointerType:'mouse',bubbles:name.endsWith('over')}));
   }
-  for (let i=0; i<10 && current(); i++) {
-    const button=find();
-    if (button) return button;
-    await new Promise(resolve=>setTimeout(resolve,150));
-  }
-  return null;
+  return true;
 }
 function answerCard(root) {
   const nodes=[...root.querySelectorAll('.answer-card .list .item')].filter(rendered);
@@ -233,6 +226,6 @@ function result(root) {
   return {correct:correct ?? (fraction ? Number(fraction[1]) : null),total:total ?? (fraction ? Number(fraction[2]) : null),
     mastery:mastery.length===1 && Number(mastery[0])<=100 ? Number(mastery[0]) : null};
 }
-globalThis.MSANativeCourse={inspect,restriction,cards,openControl,form,button,incomplete,masteryBack,historyReturns,
+globalThis.MSANativeCourse={inspect,restriction,cards,pointButton,revealPoint,form,button,incomplete,masteryBack,historyReturns,
   selected,questionText,completeCard,result};
 })();

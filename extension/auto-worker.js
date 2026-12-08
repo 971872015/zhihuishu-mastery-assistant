@@ -310,7 +310,7 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
       ...(loginWait ? {note:'已保留登录前的断点'} : {})};
     await write(local,ctx.key,next);
     await release(ctx);
-    chrome.tabs.sendMessage(ctx.tabId,{kind:'auto-interrupt'},{frameId:0}).catch(()=>{});
+    await chrome.tabs.sendMessage(ctx.tabId,{kind:'auto-interrupt'},{frameId:0}).catch(()=>{});
     return runView(next);
   }
 

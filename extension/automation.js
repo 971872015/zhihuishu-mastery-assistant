@@ -88,10 +88,11 @@ async function call(kind, view, fields = {}) {
 
 function mount() {
   // A hidden course tab can have its DOM timers batched by Chromium.
-  const pacer = globalThis.MSAScheduler.create({sleep:ms=>document.hidden ?
+  const sleep = ms=>document.hidden ?
     chrome.runtime.sendMessage({kind:'operation-timer',ms}).then(reply=>{
       if (!reply?.value) throw Error(reply?.error || '后台计时暂不可用');
-    }) : new Promise(resolve=>setTimeout(resolve,ms))});
+    }) : new Promise(resolve=>setTimeout(resolve,ms));
+  const pacer = globalThis.MSAScheduler.create({sleep});
   let speedRevision = -1;
   let pacingCourse;
   let scanSession;
@@ -130,9 +131,15 @@ function mount() {
     const at = Date.now();
     navigation = {...target,course:surface.view.course,revision:run.revision,until:at+10000,slowAfter:at+1500};
   }
-  async function navigate(button, surface, run, target, stillExpected = () => true) {
-    if (!button) throw Error('缺少可唯一识别的页面按钮');
-    if (!await can(surface, run) || !actionable(button) || !stillExpected()) return false;
+  async function navigate(find, surface, run, target, stillExpected = () => true, waitForControl = true) {
+    if (!current(surface) || !stillExpected()) return false;
+    if (waitForControl && !await settle(surface,()=>!stillExpected() || actionable(find()))) {
+      if (!current(surface) || !stillExpected()) return false;
+      throw Error('等待页面控件就绪失败（'+target.note+'）');
+    }
+    if (!stillExpected() || !await can(surface, run) || !stillExpected()) return false;
+    const button = find();
+    if (!actionable(button)) return false;
     expectNavigation(surface,run,target);
     button.click();
     return true;
@@ -148,7 +155,14 @@ function mount() {
         slowed = true;
       }
       if (elapsed>=4000) break;
-      await new Promise(resolve=>setTimeout(resolve,100));
+      let observer;
+      try {
+        const mutation = new Promise(resolve=>{
+          observer = new MutationObserver(resolve);
+          observer.observe(document.body,{subtree:true,childList:true,attributes:true});
+        });
+        await Promise.race([mutation,sleep(100)]);
+      } finally { observer?.disconnect(); }
     }
     return false;
   }
@@ -203,8 +217,17 @@ function mount() {
     }
     if (!await send('claim',{id,mastery:card.mastery,name:card.name,courseTotal:total})) return;
     if (!await paced('point',surface,run)) return;
-    const button = await Native.openControl(card,()=>current(surface));
-    if (current(surface)) await navigate(button,surface,run,{phase:'exam',point:id,batch:Boolean(run.batch),note:'进入所选知识点题组'});
+    let revealed;
+    const pointButton = () => {
+      const fresh = Native.cards(surface.root).list.find(item=>item.id===id && item.mastery!==null && item.mastery<100);
+      const ready = Native.pointButton(fresh);
+      if (ready) return ready;
+      if (fresh && (fresh.trigger!==revealed?.trigger || document.hidden!==revealed.hidden) && Native.revealPoint(fresh)) {
+        revealed = {trigger:fresh.trigger,hidden:document.hidden};
+      }
+      return null;
+    };
+    await navigate(pointButton,surface,run,{phase:'exam',point:id,batch:Boolean(run.batch),note:'进入所选知识点题组'});
   }
   async function exam(surface, run, send) {
     const {root,view} = surface;
@@ -240,7 +263,7 @@ function mount() {
     const turn = async (direction, stillExpected = samePage) => {
       if (!await paced('turn',surface,run)) return false;
       const index = page + direction;
-      return navigate(Native.button(root,direction < 0 ? 'prev' : 'next'),surface,run,{
+      return navigate(()=>Native.button(root,direction < 0 ? 'prev' : 'next'),surface,run,{
         phase:'exam',point:view.point,knowledge:view.knowledge,total,batch:Boolean(run.batch),
         question:{index,fromKey:keys[0],key:active.scanned[index]?.key},
         note:'第 '+page+' 题 → 第 '+index+' 题'
@@ -323,14 +346,17 @@ function mount() {
     }
     const completeCard = ()=>Native.completeCard(root,active,verifiedText);
     if (!await settle(surface,completeCard)) return selectionFailed(page);
-    const submit = Native.button(root,'submit');
-    if (!submit) throw Error('无法唯一识别提交按钮');
+    const submit = () => Native.button(root,'submit');
+    if (!await settle(surface,()=>actionable(submit()))) {
+      if (!current(surface)) return;
+      throw Error('无法唯一识别提交按钮');
+    }
     const orderedKeys = Array.from({length:total},(_,index)=>verification?.[index+1]);
     if (!orderedKeys.every(Boolean)) throw Error('题组存在未经核对的题目');
     const ready = () => completeCard() && selected();
-    if (!ready() || !actionable(submit) || !await can(surface,run)) return;
+    if (!ready() || !actionable(submit()) || !await can(surface,run)) return;
     const intent = await send('intent');
-    if (intent && !await navigate(submit,surface,run,{phase:'result',point:view.point,knowledge:view.knowledge,total,note:'等待提交结果'},ready)) {
+    if (intent && !await navigate(submit,surface,run,{phase:'result',point:view.point,knowledge:view.knowledge,total,note:'等待提交结果'},ready,false)) {
       await call('cancel-intent',view,{revision:run.revision,intent});
     }
   }
@@ -359,10 +385,9 @@ function mount() {
       if (Study.courseId(run.home) !== view.course || new URL(run.home).pathname !== '/study/mastery') {
         throw Error('缺少已授权课程的原生热力图地址');
       }
-      if (step===0 && view.phase!=='mastery') {
-        const back = Native.masteryBack(root,run.home);
-        if (back && await navigate(back,surface,run,{...target,returnStep:1,note:'点击原生返回'})) return;
-      }
+      if (step===0 && view.phase!=='mastery' &&
+          await navigate(()=>Native.masteryBack(root,run.home),surface,run,{...target,returnStep:1,note:'点击原生返回'},undefined,false)) return;
+      if (!await can(surface,run)) return;
       if (step<=1 && view.phase!=='mastery' && Native.historyReturns(run.home,1)) {
         expectNavigation(surface,run,{...target,returnStep:2,note:'浏览器后退'});
         history.back();
@@ -508,6 +533,8 @@ function mount() {
     if (message?.kind === 'auto-wake') wake();
     if (message?.kind === 'auto-interrupt') {
       pacer.cancel();
+      navigation = undefined;
+      reply(true);
       wake();
     }
     if (message?.kind === 'operation-speed') configureSpeed(message.speed);

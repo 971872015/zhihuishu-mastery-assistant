@@ -22,6 +22,7 @@ const scores=JSON.parse(sessionStorage.scores||'{}');
 let blockOpen=false;
 window.blockMsaOpen=(blocked=true)=>{blockOpen=blocked;};
 window.msaExamDelay=0;
+window.msaReplacePopover=false;
 function heatmap(){
   main.innerHTML='<h1>掌握度热力图</h1><div>'+ids.length+' 知识点总数</div>';
   setTimeout(()=>{
@@ -31,8 +32,7 @@ function heatmap(){
     trace({type:'ready'});
     for(const [i,tile] of [...main.querySelectorAll('.item-box-name')].entries()){
       const id=ids[i],popup=tile.parentElement.nextElementSibling;
-      tile.onmouseenter=()=>{popup.hidden=false;};
-      popup.querySelector('button').onclick=()=>{
+      const enter=()=>{
         if(blockOpen){if(traceBlockedOpens) trace({type:'blocked-open',id});return;}
         trace({type:'open',id});
         const show=()=>{
@@ -40,6 +40,19 @@ function heatmap(){
           exam(id);
         };
         if(window.msaExamDelay) setTimeout(show,window.msaExamDelay);else show();
+      };
+      popup.querySelector('button').onclick=enter;
+      tile.onmouseenter=()=>{
+        if (!window.msaReplacePopover) { popup.hidden=false; return; }
+        window.msaReplacePopover=false;
+        trace({type:'popover-pending',id});
+        setTimeout(()=>{
+          const replacement=popup.cloneNode(true);
+          replacement.hidden=false;
+          replacement.querySelector('button').onclick=enter;
+          popup.replaceWith(replacement);
+          trace({type:'popover-replaced',id});
+        },1800);
       };
     }
   },280);
@@ -266,6 +279,8 @@ async function verifyControls({open,tab,evaluate,wait,value,props,read,trace,log
   await new Promise(resolve=>setTimeout(resolve,1250));
   assert.deepEqual(await trace(),stoppedTrace);
 
+  await evaluate(tab,`document.querySelectorAll('.mastery-box-custom-popover').forEach(popup=>popup.hidden=true);
+    window.msaReplacePopover=true; true`);
   await value('auto-start',props);
   const recovered = await wait(async()=>{
     const run = await read();
@@ -275,8 +290,12 @@ async function verifyControls({open,tab,evaluate,wait,value,props,read,trace,log
   assert.equal(recovered.batch.scanned,7);
   assert.equal(recovered.active,null);
   assert.equal((await trace()).filter(row=>row.type==='submit').length,0);
+  const entries=await trace();
+  const replacement=entries.findIndex(row=>row.type==='popover-replaced');
+  assert.ok(replacement>0 && entries.slice(replacement+1).some(row=>
+    row.type==='open' && row.id===entries[replacement].id));
   assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
   log('controls_pass',{networkLoadRecovered:true,examWithResultWords:true,background:true,pausedWithoutAction:true,
-    navigationTimeoutPaused:true,stoppedWithoutAction:true,checkpointResumed:true,scanned:7,submissions:0});
+    navigationTimeoutPaused:true,stoppedWithoutAction:true,checkpointResumed:true,replacedPopover:true,scanned:7,submissions:0});
   return 1;
 }
