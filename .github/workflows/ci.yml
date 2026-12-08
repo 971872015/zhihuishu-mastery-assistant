@@ -25,6 +25,10 @@ jobs:
         run: |
           python scripts/package.py --output "$env:RUNNER_TEMP/msa.zip"
           Expand-Archive -LiteralPath "$env:RUNNER_TEMP/msa.zip" -DestinationPath "$env:RUNNER_TEMP/msa-release"
+      - name: Edge fresh install and extension permissions
+        env:
+          MSA_MASTERY_MODE: install
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-install"
       - name: Edge result return and continuous practice
         env:
           MSA_MASTERY_MODE: return
@@ -37,7 +41,19 @@ jobs:
         env:
           MSA_MASTERY_MODE: recovery
         run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-recovery"
+      - name: Edge background controls and loading recovery
+        env:
+          MSA_MASTERY_MODE: controls
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-controls"
       - name: Edge community data and cache
         env:
           MSA_MASTERY_MODE: community
         run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-community"
+      - name: Edge speed presets and restart persistence
+        env:
+          MSA_MASTERY_MODE: speed
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-speed"
+      - name: Edge login checkpoint recovery
+        env:
+          MSA_MASTERY_MODE: login
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-login"

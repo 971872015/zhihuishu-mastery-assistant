@@ -6,24 +6,22 @@ const path = require('node:path');
 const C = require('../extension/core');
 const F = require('./fixture');
 
-module.exports = async ({root,profile,open,popup,evaluate,wait,value,log,snapshot}) => {
-  const points = F.course().slice(0,7);
-  const group = points.slice(0,5);
-  const courseId = 'msa006returnfixture';
+async function openFixture({open,popup,evaluate,wait,value}, {points,group,courseId,controls=false,timed=false}) {
   const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+courseId;
-  const downloads = path.join(profile,'download-check');
-  fs.mkdirSync(downloads);
-  await root.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
   const page = `<!doctype html><meta charset="utf-8"><main class="main-container"></main><script>
 const home=${JSON.stringify(home)};
 const ids=${JSON.stringify(points.map(p=>p.id))};
 const group=${JSON.stringify(group)};
 const extra=${JSON.stringify(points.at(-1))};
+const traceBlockedOpens=${controls};
+const timed=${timed};
 const main=document.querySelector('main');
-const trace=entry=>sessionStorage.trace=JSON.stringify([...JSON.parse(sessionStorage.trace||'[]'),entry]);
+const trace=entry=>sessionStorage.trace=JSON.stringify([...JSON.parse(sessionStorage.trace||'[]'),
+  timed?{...entry,at:performance.now()}:entry]);
 const scores=JSON.parse(sessionStorage.scores||'{}');
 let blockOpen=false;
 window.blockMsaOpen=(blocked=true)=>{blockOpen=blocked;};
+window.msaExamDelay=0;
 function heatmap(){
   main.innerHTML='<h1>掌握度热力图</h1><div>'+ids.length+' 知识点总数</div>';
   setTimeout(()=>{
@@ -35,15 +33,19 @@ function heatmap(){
       const id=ids[i],popup=tile.parentElement.nextElementSibling;
       tile.onmouseenter=()=>{popup.hidden=false;};
       popup.querySelector('button').onclick=()=>{
-        if(blockOpen) return;
+        if(blockOpen){if(traceBlockedOpens) trace({type:'blocked-open',id});return;}
         trace({type:'open',id});
-        history.pushState(null,'','/exam?name='+id+'&knowledgeId='+id+'&recruitAndCourseId=${courseId}');
-        exam(id);
+        const show=()=>{
+          history.pushState(null,'','/exam?name='+id+'&knowledgeId='+id+'&recruitAndCourseId=${courseId}');
+          exam(id);
+        };
+        if(window.msaExamDelay) setTimeout(show,window.msaExamDelay);else show();
       };
     }
   },280);
 }
 function exam(id){
+  if(timed) trace({type:'exam-ready',id});
   const practice = id===extra.id ? [extra,...group.slice(1)] : group;
   main.innerHTML='<div class="exam"><div class="header"><div>测试题目</div><div class="right"><div class="submit">提交</div>'+
     '<div class="close-btn"><img alt="" width="18" height="18"></div></div></div><div class="left-box">'+practice.map(({question:q},i)=>{
@@ -55,10 +57,12 @@ function exam(id){
     '<aside class="answer-card">答题卡<div class="list">'+group.map((_,i)=>'<div class="item '+(i===0?'active':'')+'">'+(i+1)+'</div>').join('')+'</div></aside></div>';
   const fields=[...main.querySelectorAll('.exam-item')],card=[...main.querySelectorAll('.item')];
   const prev=main.querySelector('.up-btn'),next=main.querySelector('.next-btn');
+  if(timed) main.querySelector('.left-box').onchange=()=>trace({type:'selection',id});
   let index=0;
   const turn=direction=>{
     const target=index+direction;
     if(target<0||target>=fields.length) return;
+    if(timed) trace({type:'turn',id});
     fields[index].hidden=true;card[index].classList.remove('active');index=target;
     fields[index].hidden=false;card[index].classList.add('active');
     prev.classList.toggle('disabled',index===0);next.classList.toggle('disabled',index===fields.length-1);
@@ -87,6 +91,7 @@ function result(id){
     const nums=main.querySelectorAll('.line1-count-total-num');
     nums[0].textContent=group.length;nums[1].textContent=scores[id].correct;
     main.querySelector('.charts-label-rate').textContent=scores[id].mastery+'%';
+    if(timed) trace({type:'score-ready',id});
   },320);
 }
 function display(){
@@ -99,20 +104,44 @@ window.onpopstate=()=>{trace({type:'history',path:location.pathname});display();
 trace({type:'load',path:location.pathname});display();
 </script>`;
   const tab=await open('about:blank');
+  let failHeatmap=controls;
   tab.on('Fetch.requestPaused',async event=>{
     const requestId=event.requestId;
     if (event.request.url!==home) return tab.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
+    if (failHeatmap) {
+      failHeatmap=false;
+      return tab.send('Fetch.failRequest',{requestId,errorReason:'InternetDisconnected'});
+    }
     return tab.send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'},
       {name:'Content-Security-Policy',value:"default-src 'none'; script-src 'unsafe-inline'"}],body:Buffer.from(page).toString('base64')});
   });
   await tab.send('Fetch.enable',{patterns:[{urlPattern:'*'}]});
-  await tab.send('Page.navigate',{url:home});
+  const firstLoad = await tab.send('Page.navigate',{url:home});
+  if (controls) {
+    assert.equal(firstLoad.errorText,'net::ERR_INTERNET_DISCONNECTED');
+    assert.equal((await tab.send('Page.navigate',{url:home})).errorText,undefined);
+  }
   await tab.activate();
   const tabId=await wait(()=>evaluate(popup,`chrome.tabs.query({}).then(tabs=>tabs.find(tab=>tab.url===${JSON.stringify(home)})?.id)`));
   const props={tabId,consent:true,consentCourse:courseId};
   const read=async()=> (await value('auto-ui',props)).run;
   const trace=()=>evaluate(tab,'JSON.parse(sessionStorage.trace)');
   await wait(async()=>(await value('auto-ui',props)).ready);
+  return {tab,props,read,trace};
+}
+
+module.exports = async args => {
+  const {root,profile,open,popup,evaluate,wait,value,log,snapshot,mode} = args;
+  const points = F.course().slice(0,7);
+  const group = points.slice(0,5);
+  const courseId = 'msa006returnfixture';
+  const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+courseId;
+  const downloads = path.join(profile,'download-check');
+  fs.mkdirSync(downloads);
+  await root.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  const controls = mode==='controls';
+  const {tab,props,read,trace} = await openFixture(args,{points,group,courseId,controls});
+  if (controls) return verifyControls({open,tab,evaluate,wait,value,props,read,trace,log});
   await wait(()=>evaluate(popup,'refresh().then(()=>!document.querySelector("#auto-consent").disabled)'));
   await snapshot('ready');
   await value('auto-batch-start',props);
@@ -190,3 +219,64 @@ trace({type:'load',path:location.pathname});display();
     lowScoreExported:true,duplicateSubmissions:0});
   return 1;
 };
+module.exports.openFixture = openFixture;
+
+async function verifyControls({open,tab,evaluate,wait,value,props,read,trace,log}) {
+  await evaluate(tab,`(() => {
+    document.querySelector('.item-box-name').dispatchEvent(new MouseEvent('mouseenter'));
+    document.querySelector('.mastery-box-custom-popover button').click();
+    document.querySelector('.exam-item > div:nth-child(3)').textContent='请计算总题数，并确认已答对的题量。';
+    return true;
+  })()`);
+  const phase = (await value('auto-ui',props)).phase;
+  assert.equal(phase,'exam','ordinary question text must not classify the page as a result');
+  await evaluate(tab,'history.back(); true');
+  await wait(async()=>(await value('auto-ui',props)).phase==='mastery' && (await value('auto-ui',props)).ready);
+
+  const other = await open('about:blank');
+  await other.activate();
+  await wait(()=>evaluate(tab,'document.visibilityState==="hidden"'));
+  await evaluate(tab,'window.blockMsaOpen(true); true');
+  await value('auto-batch-start',props);
+  const started = await wait(async()=>{
+    const run = await read();
+    return (await trace()).some(row=>row.type==='blocked-open') && run.state==='running' && run.active && run;
+  });
+  const paused = await value('auto-pause',props);
+  assert.equal(paused.state,'paused');
+  assert.equal(paused.revision,started.revision+1);
+  assert.deepEqual(paused.active,started.active);
+  const pausedTrace = await trace();
+  await new Promise(resolve=>setTimeout(resolve,1250));
+  assert.deepEqual(await trace(),pausedTrace);
+  assert.equal((await read()).state,'paused');
+
+  await value('auto-start',props);
+  const timedOut = await wait(async()=>{
+    const run = await read();
+    return run.state==='paused' && run;
+  },25000);
+  assert.equal(timedOut.active.id,paused.active.id);
+  assert.match(timedOut.note,/未观察到预期状态/);
+  const stopped = await value('auto-stop',props);
+  assert.equal(stopped.state,'stopped');
+  assert.deepEqual(stopped.active,timedOut.active);
+  await evaluate(tab,'window.blockMsaOpen(false); true');
+  const stoppedTrace = await trace();
+  await new Promise(resolve=>setTimeout(resolve,1250));
+  assert.deepEqual(await trace(),stoppedTrace);
+
+  await value('auto-start',props);
+  const recovered = await wait(async()=>{
+    const run = await read();
+    if (run.state==='paused') throw Error(run.note);
+    return run.batch?.stage==='ready' && run;
+  },75000);
+  assert.equal(recovered.batch.scanned,7);
+  assert.equal(recovered.active,null);
+  assert.equal((await trace()).filter(row=>row.type==='submit').length,0);
+  assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
+  log('controls_pass',{networkLoadRecovered:true,examWithResultWords:true,background:true,pausedWithoutAction:true,
+    navigationTimeoutPaused:true,stoppedWithoutAction:true,checkpointResumed:true,scanned:7,submissions:0});
+  return 1;
+}
