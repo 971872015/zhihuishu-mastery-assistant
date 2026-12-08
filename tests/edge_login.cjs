@@ -28,14 +28,20 @@ function trace(event,id) {
 }
 function heatmap() {
   trace('heatmap');
-  main.innerHTML='<h1>掌握度热力图</h1><p>2 知识点总数</p><ul>'+points.map(({id})=>
-    '<li class="item-box"><span class="item-box-name">'+id+'</span></li>').join('')+'</ul>'+
+  main.innerHTML='<h1>掌握度热力图</h1><div class="basicInfo-box"><ul class="mastery-data-ul">'+
+    '<li><span class="num">3</span><span class="text">知识点总数</span></li>'+
+    '<li><span class="num">1</span><span class="text">免考个数</span></li></ul></div><ul>'+points.map(({id})=>
+    '<li class="item-box"><span class="item-box-name">'+id+'</span></li>').join('')+
+    '<li class="item-box blue"><span class="item-box-name">免考示例</span></li></ul>'+
     points.map(({id})=>'<div class="mastery-box-custom-popover" hidden><div class="custom-content">'+
       '<strong class="name">'+id+'</strong><div class="text"><span>'+(scores[id] || 0)+
-      '%</span><button>提升掌握度</button></div></div></div>').join('');
+      '%</span><button>提升掌握度</button></div></div></div>').join('')+
+    '<div class="mastery-box-custom-popover" hidden><div class="custom-content">'+
+    '<div class="name">该知识点为免考知识点，不计入掌握度。</div></div></div>';
   const panels=[...main.querySelectorAll('.mastery-box-custom-popover')];
   for (const [index,tile] of [...main.querySelectorAll('.item-box-name')].entries()) {
     tile.onmouseenter=()=>{panels[index].hidden=false;};
+    if (!points[index]) continue;
     panels[index].querySelector('button').onclick=()=>{
       const point=points[index];
       trace('enter',point.id);
@@ -195,6 +201,7 @@ document.querySelector('#fixture-verify').onclick=()=>location.assign(${JSON.str
     return run.state==='complete' && run;
   });
   assert.deepEqual(completed.batch.answers,waiting.batch.answers);
+  assert.equal(completed.courseTotal,3);
   assert.equal(Object.keys(completed.done).length,2);
   assert.ok(Object.values(completed.done).every(record=>record.mastery===100));
   assert.ok(Object.values(completed.done).some(record=>record.intent===waiting.active.intent));
@@ -203,6 +210,19 @@ document.querySelector('#fixture-verify').onclick=()=>location.assign(${JSON.str
   assert.deepEqual(trace.filter(row=>row.event==='submit').map(row=>row.id),points.map(point=>point.id));
   const resumed = trace.findIndex(row=>row.event==='callback');
   assert.equal(trace[resumed+1]?.event,'heatmap');
+
+  const exemptMetric = '.mastery-data-ul > li:last-child .num';
+  await evaluate(tab,`document.querySelector(${JSON.stringify(exemptMetric)}).textContent='0'; true`);
+  await value('auto-batch-start',props);
+  const ambiguous = await wait(async()=>{
+    const run = await saved();
+    return run.state==='paused' && run;
+  });
+  assert.match(ambiguous.note,/1 个知识点待核实/);
+  assert.deepEqual(ambiguous.done,completed.done);
+  await evaluate(tab,`document.querySelector(${JSON.stringify(exemptMetric)}).textContent='1'; true`);
+  await value('auto-start',props);
+  await wait(async()=> (await saved()).state==='complete');
 
   await evaluate(tab,'sessionStorage.removeItem("scores"); true');
   await tab.send('Page.reload');
@@ -226,6 +246,6 @@ document.querySelector('#fixture-verify').onclick=()=>location.assign(${JSON.str
   assert.deepEqual((await saved()).done,pendingStop.done);
 
   log('msa_login_recovery_pass',{checkpointPreserved:true,challengeWait:true,competingTabExcluded:true,alternateTargetRefused:true,ssoLeasePreserved:true,
-    heatmapRestored:true,stopCancelsRecovery:true,mastered:2,duplicateSubmissions:0});
+    heatmapRestored:true,stopCancelsRecovery:true,mastered:2,exemptSkipped:1,conflictingExemptionPaused:true,duplicateSubmissions:0});
   return 1;
 };

@@ -168,7 +168,7 @@ function mount() {
         return;
       }
     }
-    const unknown = list.filter(card=>card.mastery===null).map(card=>card.id);
+    const unknown = list.filter(card=>card.mastery===null && !card.exempt).map(card=>card.id);
     const eligible = list.filter(card=>card.mastery!==null && card.mastery<100).map(card=>card.id);
     const excluded = new Set([...(run.batch?.excluded || []),...pending]);
     const remaining = eligible.filter(id=>!excluded.has(id) && id!==run.active?.id);

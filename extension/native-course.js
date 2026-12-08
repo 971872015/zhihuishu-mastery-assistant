@@ -64,8 +64,13 @@ function inspect(course) {
 }
 function cards(root) {
   const summaries = new Map();
+  const named = new Set();
+  let exemptPanels = 0;
+  const exemptLabel = C.norm('该知识点为免考知识点，不计入掌握度。');
   for (const panel of root.querySelectorAll('.mastery-box-custom-popover .custom-content')) {
     const name = C.norm(panel.querySelector('strong.name')?.textContent);
+    if (name) named.add(name);
+    else if (C.norm(panel.querySelector(':scope > div.name')?.textContent) === exemptLabel) exemptPanels++;
     const match = C.norm(panel.querySelector('.text > span')?.textContent).match(/^(\d{1,3}(?:\.\d+)?)\s*%$/);
     if (!name || !match || Number(match[1]) > 100) continue;
     if (summaries.has(name)) throw Error('真实热力图存在重名的掌握度记录');
@@ -78,6 +83,16 @@ function cards(root) {
     if (!idFor(name)) throw Error('真实热力图有卡片缺少知识点名称');
     return {id:idFor(name),trigger,name,mastery:data?.mastery ?? null,panel:data?.panel};
   });
+  const exemptCards = list.filter(({trigger,name})=>!named.has(name) && trigger.closest('li.item-box').classList.contains('blue'));
+  if (exemptCards.length && exemptCards.length === exemptPanels) {
+    const metrics = [...root.querySelectorAll('.basicInfo-box .mastery-data-ul > li')].filter(row=>
+      rendered(row) && C.norm(row.querySelector('.text')?.textContent) === '免考个数');
+    const reported = metrics.length === 1 ? C.norm(metrics[0].querySelector('.num')?.textContent) : '';
+    // The platform assigns blue to exempt cards and omits their named score popovers.
+    if (/^\d+$/.test(reported) && Number(reported) === exemptCards.length) {
+      for (const card of exemptCards) card.exempt = true;
+    }
+  }
   return {list,total:totalFrom(root.innerText)};
 }
 async function openControl(card, current) {
