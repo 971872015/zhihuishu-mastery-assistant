@@ -8,7 +8,8 @@ import json
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = (
     "manifest.json", "worker.js", "popup.html", "popup.js", "ui.css",
-    "core.js", "study.js", "native-course.js", "automation.js", "auto-worker.js",
+    "core.js", "study.js", "native-course.js", "scheduler.js", "automation.js", "auto-worker.js",
+    "auth-recovery.js", "auth-page.js",
     "auto-batch.js", "batch-download.html", "batch-download.js", "bank.js", "community.js",
     *(f"icons/{size}.png" for size in (16, 32, 48, 128)),
 )

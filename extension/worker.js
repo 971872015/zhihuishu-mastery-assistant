@@ -1,4 +1,4 @@
-importScripts('core.js', 'study.js', 'bank.js', 'community.js', 'auto-batch.js', 'auto-worker.js');
+importScripts('core.js', 'study.js', 'auth-recovery.js', 'bank.js', 'community.js', 'scheduler.js', 'auto-batch.js', 'auto-worker.js');
 
 const local = chrome.storage.local;
 const session = chrome.storage.session;
@@ -9,9 +9,29 @@ const localReady = (async ()=>{
 const read = async (area,key) => (await area.get(key))[key];
 const write = (area,key,value) => area.set({[key]:value});
 const communityKey = 'community-cache-v1';
+const speedKey = 'operation-speed-v1';
 let communityLoad;
 let synchronization;
 let mutations = Promise.resolve();
+let speedLoad;
+
+function speed() {
+  speedLoad ??= read(local,speedKey).then(value=>MSAScheduler.validRate(value?.rate) && Number.isSafeInteger(value.revision) ?
+    value : {rate:MSAScheduler.defaultRate,revision:0}).catch(error=>{speedLoad = null;throw error;});
+  return speedLoad;
+}
+
+async function setSpeed(rate) {
+  if (!MSAScheduler.validRate(rate)) throw Error('倍速须在 0.25× 到 2.0× 之间');
+  const previous = await speed();
+  if (rate===previous.rate) return previous;
+  const next = {rate,revision:previous.revision+1};
+  await write(local,speedKey,next);
+  speedLoad = Promise.resolve(next);
+  const tabs = await chrome.tabs.query({url:'https://studywisdomh5.zhihuishu.com/*'}).catch(()=>[]);
+  for (const {id} of tabs) chrome.tabs.sendMessage(id,{kind:'operation-speed',speed:next},{frameId:0}).catch(()=>{});
+  return next;
+}
 
 function prepare(cache) {
   return {cache, entries:MSACommunity.index(cache)};
@@ -44,20 +64,28 @@ async function syncCommunity(source) {
   finally { synchronization = null; }
 }
 
-const automatic = createAutoWorker({chrome,C:MSA,Study:MSAStudy,Bank:MSABank,Community:MSACommunity,
-  local,session,read,write,community});
+const automatic = createAutoWorker({chrome,C:MSA,Study:MSAStudy,Auth:MSAAuthRecovery,Bank:MSABank,Community:MSACommunity,
+  local,session,read,write,community,speed});
 
 async function handle(message, sender) {
   if (sender.id!==chrome.runtime.id) throw Error('来源无效');
   await localReady;
+  if (message.kind==='operation-timer') {
+    if (sender.frameId!==0 || !MSAStudy.courseId(sender.url) || !Number.isInteger(message.ms) || message.ms<1 || message.ms>1000) {
+      throw Error('无效的操作间隔');
+    }
+    await new Promise(resolve=>setTimeout(resolve,message.ms));
+    return true;
+  }
   if (message.kind.startsWith('auto-')) return automatic(message,sender);
   if (sender.url!==chrome.runtime.getURL('popup.html')) throw Error('仅限扩展弹窗');
+  if (message.kind === 'operation-speed-set') return setSpeed(message.rate);
   if (message.kind === 'community-status') return communityStatus(await community());
   if (message.kind === 'community-sync') return syncCommunity(message.source);
   throw Error('未知操作');
 }
 
-const reads = new Set(['auto-ui','auto-state','auto-export','auto-contribute','community-status','community-sync']);
+const reads = new Set(['auto-ui','auto-state','auto-export','auto-contribute','community-status','community-sync','operation-timer']);
 chrome.runtime.onMessage.addListener((message,sender,reply) => {
   if (!message || typeof message.kind!=='string' || message.kind==='batch-download-file') return false;
   const run = ()=>handle(message,sender);

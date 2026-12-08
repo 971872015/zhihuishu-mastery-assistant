@@ -26,12 +26,16 @@ p { overflow-wrap: anywhere; margin: 6px 0; }
 .metrics dt { font-size: 11px; color: #4a6079; }
 .metrics dd { margin: 0; font-size: 19px; font-variant-numeric: tabular-nums; font-weight: 650; }
 label.field { display: block; margin: 10px 0 4px; font-weight: 600; }
-input, textarea, button { font: inherit; }
+input, textarea, button, select { font: inherit; }
 input[type=url], textarea { width: 100%; min-width: 0; border: 1px solid #bdcada; border-radius: 6px; padding: 6px 8px; color: inherit; background: #fff; }
 textarea { resize: vertical; }
 .check { display: flex; align-items: center; gap: 6px; margin: 10px 0; color: #263b51; }
 .check input { accent-color: var(--accent); margin: 0; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.speed-control { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+.speed-control select, #speed-multiplier { border: 1px solid #bdcada; border-radius: 6px; padding: 4px 6px; background: #fff; color: inherit; }
+#custom-speed { margin-top: 7px; }
+#speed-multiplier { width: 64px; }
 button { border: 1px solid #bdcada; border-radius: 6px; background: #fff; color: #20354d; padding: 6px 9px; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: white; }
 button:disabled { color: #647387; border-color: #dce4ee; background: #edf1f6; cursor: default; }

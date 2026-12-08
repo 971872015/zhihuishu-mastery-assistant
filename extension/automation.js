@@ -3,6 +3,7 @@
 'use strict';
 const C = globalThis.MSA;
 const Study = globalThis.MSAStudy;
+const Auth = globalThis.MSAAuthRecovery;
 const Native = globalThis.MSANativeCourse;
 const idPattern = /^[a-zA-Z0-9][\w-]{0,127}$/;
 
@@ -86,6 +87,13 @@ async function call(kind, view, fields = {}) {
 }
 
 function mount() {
+  // A hidden course tab can have its DOM timers batched by Chromium.
+  const pacer = globalThis.MSAScheduler.create({sleep:ms=>document.hidden ?
+    chrome.runtime.sendMessage({kind:'operation-timer',ms}).then(reply=>{
+      if (!reply?.value) throw Error(reply?.error || '后台计时暂不可用');
+    }) : new Promise(resolve=>setTimeout(resolve,ms))});
+  let speedRevision = -1;
+  let pacingCourse;
   let scanSession;
   let examScope;
   let verifiedText = new Map();
@@ -99,7 +107,15 @@ function mount() {
   let missingMasterySince;
   let scopeMissingSince;
   let scopeReported = false;
+  let loginResultSince;
+  function configureSpeed(speed) {
+    if (speed?.revision >= speedRevision) {
+      speedRevision = speed.revision;
+      pacer.configure(speed.rate);
+    }
+  }
   const current = surface => {
+    if (surface.epoch!==pacer.epoch()) return false;
     const now = inspect();
     return now?.root === surface.root && now.view.allowed && now.view.course === surface.view.course &&
       now.view.phase === surface.view.phase && now.view.point === surface.view.point && now.view.knowledge === surface.view.knowledge;
@@ -107,8 +123,12 @@ function mount() {
   async function can(surface, run) {
     return current(surface) && await call('can', surface.view, {revision:run.revision}) && current(surface);
   }
+  async function paced(action,surface,run) {
+    return await pacer.wait(action,()=>current(surface)) && await can(surface,run);
+  }
   function expectNavigation(surface, run, target) {
-    navigation = {...target,course:surface.view.course,revision:run.revision,until:Date.now()+10000};
+    const at = Date.now();
+    navigation = {...target,course:surface.view.course,revision:run.revision,until:at+10000,slowAfter:at+1500};
   }
   async function navigate(button, surface, run, target, stillExpected = () => true) {
     if (!button) throw Error('缺少可唯一识别的页面按钮');
@@ -118,10 +138,16 @@ function mount() {
     return true;
   }
   async function settle(surface, read) {
-    const until = Date.now()+4000;
+    const started = Date.now();
+    let slowed = false;
     while (current(surface)) {
       if (read()) return true;
-      if (Date.now()>=until) break;
+      const elapsed = Date.now()-started;
+      if (!slowed && elapsed>=700) {
+        pacer.slow();
+        slowed = true;
+      }
+      if (elapsed>=4000) break;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     return false;
@@ -145,7 +171,10 @@ function mount() {
     const unknown = list.filter(card=>card.mastery===null).map(card=>card.id);
     const eligible = list.filter(card=>card.mastery!==null && card.mastery<100).map(card=>card.id);
     const excluded = new Set([...(run.batch?.excluded || []),...pending]);
-    const id = run.active?.id || eligible.find(id=>!excluded.has(id));
+    const remaining = eligible.filter(id=>!excluded.has(id) && id!==run.active?.id);
+    const id = run.active?.id || remaining[0];
+    pacer.observe(JSON.stringify([surface.view.course,run.revision,run.batch?.stage]),id ?? null,
+      remaining.length+Number(Boolean(run.active)),run.batch?.stage);
     if (!id) {
       if (unknown.length) {
         missingMasterySince ??= Date.now();
@@ -173,7 +202,7 @@ function mount() {
       return;
     }
     if (!await send('claim',{id,mastery:card.mastery,name:card.name,courseTotal:total})) return;
-    if (!await can(surface,run)) return;
+    if (!await paced('point',surface,run)) return;
     const button = await Native.openControl(card,()=>current(surface));
     if (current(surface)) await navigate(button,surface,run,{phase:'exam',point:id,batch:Boolean(run.batch),note:'进入所选知识点题组'});
   }
@@ -208,7 +237,8 @@ function mount() {
     const samePage = () => {
       try { return matchesPage(readPage()); } catch { return false; }
     };
-    const turn = (direction, stillExpected = samePage) => {
+    const turn = async (direction, stillExpected = samePage) => {
+      if (!await paced('turn',surface,run)) return false;
       const index = page + direction;
       return navigate(Native.button(root,direction < 0 ? 'prev' : 'next'),surface,run,{
         phase:'exam',point:view.point,knowledge:view.knowledge,total,batch:Boolean(run.batch),
@@ -269,7 +299,7 @@ function mount() {
         if (row.question.type!=='multi' && !desired) continue;
         if (!await settle(surface,()=>state()!==null)) return selectionFailed(row.question.index);
         if (state()===desired) continue;
-        if (!await can(surface,run)) return;
+        if (!await paced('answer',surface,run)) return;
         const control = option();
         if (!control || !actionable(control.input) || !actionable(control.press)) return selectionFailed(row.question.index);
         const before = Native.selected(control.input);
@@ -277,6 +307,7 @@ function mount() {
         if (before===null) return selectionFailed(row.question.index);
         control.press.click();
         if (!await settle(surface,()=>state()===desired)) return selectionFailed(row.question.index);
+        pacer.confirmed();
       }
     }
     if (!await settle(surface,selected)) return selectionFailed(page);
@@ -300,7 +331,7 @@ function mount() {
     if (!ready() || !actionable(submit) || !await can(surface,run)) return;
     const intent = await send('intent');
     if (intent && !await navigate(submit,surface,run,{phase:'result',point:view.point,knowledge:view.knowledge,total,note:'等待提交结果'},ready)) {
-      await send('cancel-intent',{intent});
+      await call('cancel-intent',view,{revision:run.revision,intent});
     }
   }
   async function result(surface, run, send) {
@@ -324,7 +355,7 @@ function mount() {
   async function returnToMastery(surface, run, step = 0) {
     const {root,view} = surface;
     const target = {phase:'mastery',point:null,note:'返回掌握度热力图'};
-    if (await can(surface,run)) {
+    if (await paced('return',surface,run)) {
       if (Study.courseId(run.home) !== view.course || new URL(run.home).pathname !== '/study/mastery') {
         throw Error('缺少已授权课程的原生热力图地址');
       }
@@ -342,6 +373,22 @@ function mount() {
       location.assign(run.home);
     }
   }
+  async function recoverLogin(surface,run) {
+    const {phase,point,course} = surface.view;
+    let ready = false;
+    let returnHome = phase!=='mastery';
+    if (phase==='mastery') {
+      ready = !surface.view.loading && validMasteryCards(Native.cards(surface.root));
+    } else if (run.active?.intent && run.active.id===point && ['result','pending-result'].includes(phase)) {
+      loginResultSince ??= Date.now();
+      ready = phase==='result' && validScore(Native.result(surface.root),run.active.total);
+      returnHome = !ready && Date.now()-loginResultSince>=7000;
+    }
+    if (!ready && !returnHome) return;
+    const next = await call('login-resume',surface.view,{ready,returnHome});
+    if (next?.resumed) queued = true;
+    else if (next?.home && current(surface) && Auth.savedHome(next.home,course)===next.home) location.assign(next.home);
+  }
   async function tick() {
     if (busy || Date.now() < nextPoll) return;
     const surface = inspect();
@@ -349,22 +396,35 @@ function mount() {
       nextPoll = Date.now()+1500;
       if (!scopeReported) {
         scopeReported = true;
+        pacer.cancel();
         call('scope-lost',null,{reason:surface.view.blocked}).catch(()=>{scopeReported=false;});
       }
       return;
     }
     if (!surface) {
-      if (!Study.courseId(location.href)) return;
+      const course = Study.courseId(location.href);
+      if (!course) return;
       scopeMissingSince ??= Date.now();
       if (!scopeReported && Date.now()-scopeMissingSince >= 10000) {
         scopeReported = true;
-        call('scope-lost',null).catch(()=>{scopeReported=false;});
+        const href = location.href;
+        const path = location.pathname;
+        call('login-resume',null,{returnHome:path==='/exam' || Study.resultPath.test(path)}).then(async next=>{
+          if (next?.home && location.href===href && Auth.savedHome(next.home,course)===next.home) location.assign(next.home);
+          else await call('scope-lost',null);
+        }).catch(()=>{scopeReported=false;});
       }
       return;
     }
     scopeMissingSince = undefined;
     scopeReported = false;
     const {course,phase,point,knowledge} = surface.view;
+    if (course !== pacingCourse) {
+      pacer.cancel();
+      pacer.resetBackoff();
+      pacingCourse = course;
+    }
+    surface.epoch = pacer.epoch();
     const scope = phase === 'exam' ? JSON.stringify([course,point,knowledge]) : null;
     if (scope && scope!==examScope) {
       scanSession = crypto.randomUUID();
@@ -376,6 +436,13 @@ function mount() {
     let run;
     try {
       run = await call('state',surface.view);
+      configureSpeed(run?.speed);
+      if (run?.state==='login' && current(surface)) {
+        nextPoll = Date.now()+1000;
+        await recoverLogin(surface,run);
+        return;
+      }
+      loginResultSince = undefined;
       if (run?.state === 'waiting' && run.batch?.exportPending && surface.view.phase === 'mastery' && current(surface)) {
         await call('batch-download',surface.view);
       }
@@ -385,7 +452,14 @@ function mount() {
       }
       if (navigation) {
         const returningAfterSubmit = navigation.phase==='result' && surface.view.phase==='mastery';
-        if (navigation.revision !== run.revision || navigation.course !== surface.view.course || returningAfterSubmit || reached(surface,navigation)) {
+        const stale = navigation.revision !== run.revision || navigation.course !== surface.view.course;
+        const arrived = !stale && (returningAfterSubmit || reached(surface,navigation));
+        if (!stale && !navigation.slow && Date.now()>=navigation.slowAfter) {
+          pacer.slow();
+          navigation.slow = true;
+        }
+        if (stale || arrived) {
+          if (!stale && !navigation.slow) pacer.confirmed();
           navigation = undefined;
         } else {
           if (Date.now() >= navigation.until) {
@@ -427,8 +501,16 @@ function mount() {
   }
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
-    if (message?.kind === 'auto-probe') reply(inspect()?.view || null);
+    if (message?.kind === 'auto-probe') {
+      const view = inspect()?.view;
+      reply(view ? {...view,pace:pacer.status()} : null);
+    }
     if (message?.kind === 'auto-wake') wake();
+    if (message?.kind === 'auto-interrupt') {
+      pacer.cancel();
+      wake();
+    }
+    if (message?.kind === 'operation-speed') configureSpeed(message.speed);
   });
   const observer = new MutationObserver(records => {
     if (records.some(record=>record.target===document.body ||

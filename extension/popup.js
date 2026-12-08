@@ -9,8 +9,9 @@ let communityStatus;
 let refreshing = false;
 let pendingAction = false;
 let pickingAnswerFile = false;
+let speedSetting;
 
-const labels = {idle:'待开始',running:'自动答题中',waiting:'等待导入答案',paused:'已暂停',stopped:'已停止',complete:'已完成'};
+const labels = {idle:'待开始',running:'自动答题中',waiting:'等待导入答案',login:'等待恢复登录',paused:'已暂停',stopped:'已停止',complete:'已完成'};
 const message = text => { $('msg').textContent = text; };
 const consent = () => ({consent:$('auto-consent').checked,consentCourse:autoStatus?.course});
 
@@ -20,9 +21,33 @@ async function call(kind, args = {}) {
   return response.value;
 }
 
+const formatSpeed = rate => rate.toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:3})+'×';
+function applySpeed(speed) {
+  if (!speed || speed.revision < (speedSetting?.revision ?? 0)) return;
+  speedSetting = speed;
+  const select = $('operation-speed');
+  const fixed = [...select.options].some(option=>Number(option.value)===speed.rate);
+  select.value = fixed ? String(speed.rate) : 'custom';
+  $('speed-multiplier').value = speed.rate;
+  $('custom-speed').hidden = fixed;
+  select.disabled = false;
+}
+
+function showSpeed({speed,pace,run,owned}) {
+  if (speed?.revision > (speedSetting?.revision ?? -1)) applySpeed(speed);
+  if (!speedSetting) return;
+  const running = owned && run?.state==='running';
+  const current = running ? pace : null;
+  const seconds = current?.remainingMs && Math.ceil(current.remainingMs/1000);
+  const eta = seconds ? '预计约 '+(seconds<60 ? seconds+' 秒' : Math.ceil(seconds/60)+' 分钟') : '';
+  $('operation-status').textContent = ['有效 '+formatSpeed(current?.effective ?? speedSetting.rate),
+    current?.slowed ? '自动降速' : '',eta].filter(Boolean).join(' · ');
+}
+
 function showAuto(value) {
   autoStatus = value;
-  const {run,ready,owned,occupied,phase} = value;
+  showSpeed(value);
+  const {run,ready,owned,occupied,phase,login} = value;
   const checked = $('auto-consent').checked;
   const state = run?.state;
   const batch = run?.batch;
@@ -32,7 +57,7 @@ function showAuto(value) {
   const canExchange = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked) && waiting;
   const done = Object.keys(run?.done || {}).length;
   const pending = run?.pendingPoints?.length;
-  $('auto-summary').textContent = occupied ? '另一个标签页正在运行' : !ready ? '等待打开获准课程' :
+  $('auto-summary').textContent = occupied ? '另一个标签页正在运行' : state==='login' ? labels.login : !ready ? '等待打开获准课程' :
     state==='running' && stage==='scan' ? '正在扫描' :
     state==='waiting' && remaining ? '等待补充答案' : labels[state] || '待开始';
   $('current-point').textContent = run?.active?.name || (ready ? '当前无正在处理的知识点' : '请打开课程的掌握度热力图');
@@ -48,10 +73,15 @@ function showAuto(value) {
   $('auto-batch-start').disabled = pendingAction || !ready || !checked || occupied || Boolean(run?.active?.intent) ||
     Boolean(batch && stage!=='done') || phase!=='mastery' || state==='running';
   $('auto-start').disabled = pendingAction || !ready || occupied || !checked || state==='complete' ||
-    (owned && state==='running') || state==='idle';
+    (owned && ['running','login'].includes(state)) || state==='idle';
   $('auto-start').classList.toggle('primary',state==='paused' || state==='stopped');
-  $('auto-pause').disabled = pendingAction || occupied || !['running','waiting'].includes(state);
-  $('auto-stop').disabled = pendingAction || occupied || !['running','waiting','paused'].includes(state);
+  $('auto-pause').disabled = pendingAction || occupied || !['running','waiting','login'].includes(state);
+  $('auto-stop').disabled = pendingAction || occupied || !['running','waiting','login','paused'].includes(state);
+  $('login-recovery').hidden = state!=='login' || !owned;
+  $('login-action').hidden = !login?.canSubmit;
+  if (!login?.canSubmit) $('login-agreement').checked = false;
+  $('login-submit').disabled = pendingAction || !login?.canSubmit || !$('login-agreement').checked;
+  $('login-note').textContent = login?.challenge ? '请在原标签页完成滑块验证。' : '请在原标签页登录。登录成功后将继续本批次。';
   const contributionReady = state==='complete' || (state==='waiting' && remaining) ||
     (state==='paused' && !run.active);
   $('auto-contribute').disabled = pendingAction || !ready || !run?.canContribute || occupied || (!owned && !checked) ||
@@ -82,6 +112,7 @@ async function refresh() {
     if (scope!==nextScope) {
       scope = nextScope;
       $('auto-consent').checked = Boolean(auto.owned);
+      $('login-agreement').checked = false;
     }
     showAuto(auto);
     showCommunity(community);
@@ -107,9 +138,36 @@ for (const id of ['auto-batch-start','auto-start','auto-pause','auto-stop']) {
   $(id).onclick = () => act(() => call(id,consent()));
 }
 $('auto-consent').onchange = () => autoStatus && showAuto(autoStatus);
+$('login-agreement').onchange = () => autoStatus && showAuto(autoStatus);
+$('login-submit').onclick = () => act(async () => {
+  await call('auto-login-submit',{agreed:$('login-agreement').checked});
+  message('已发起登录，请在课程标签页查看是否需要验证');
+});
+
+async function saveSpeed(rate) {
+  try {
+    applySpeed(await call('operation-speed-set',{rate}));
+    await refresh();
+  } catch (error) {
+    message(error.message);
+    applySpeed(speedSetting);
+  }
+}
+$('operation-speed').onchange = event => {
+  const selected = event.target.value;
+  if (selected === 'custom') {
+    $('custom-speed').hidden = false;
+    $('speed-multiplier').focus();
+  } else void saveSpeed(Number(selected));
+};
+$('custom-speed').onsubmit = event => {
+  event.preventDefault();
+  void saveSpeed($('speed-multiplier').valueAsNumber);
+};
 
 function download(data, filename) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'}));
+  const indent = data.schema===2 ? undefined : 2;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,indent)],{type:'application/json;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;

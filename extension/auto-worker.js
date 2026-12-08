@@ -1,6 +1,6 @@
 'use strict';
 
-function createAutoWorker({chrome, C, Study, Bank, Community, local, session, read, write, community}) {
+function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, session, read, write, community, speed}) {
   const popupURL = chrome.runtime.getURL('popup.html');
   const verifiedKey = 'verified-fingerprints-v1';
   const Chat = MSAChatBatch;
@@ -16,7 +16,7 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
   const batchWaiting = batch => ['ready','remaining'].includes(batch?.stage);
   const pending = run => Object.keys(run.recovery || {}).filter(id=>!run.recovery[id].resolvedAt);
   function runView(run) {
-    const {batch,recovery,previousResults,legacyCheckpoints,...view} = run;
+    const {batch,recovery,previousResults,legacyCheckpoints,loginWait,...view} = run;
     const pendingPoints = pending(run);
     const canContribute = !run.active && Object.values(run.done).some(row=>row.contributionIds?.length);
     if (!batch) return {...view,pendingPoints,canContribute};
@@ -86,12 +86,29 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
         ...(previous ? {previous} : {})}}};
   }
 
-  function context(url, tabId) {
-    if (!Number.isInteger(tabId) || tabId < 0) return null;
-    const course = Study.courseId(url);
-    if (!course) return null;
+  const tabKey = tabId => 'auto-owner-tab:'+tabId;
+  function courseContext(course, tabId) {
     const key = 'auto-v2:course:' + course;
     return {course,key,ownerKey:'owner:'+key,tabId};
+  }
+  function context(url, tabId) {
+    const course = Study.courseId(url);
+    return course && Number.isInteger(tabId) && tabId>=0 ? courseContext(course,tabId) : null;
+  }
+  async function bound(tabId) {
+    if (!Number.isInteger(tabId) || tabId<0) return null;
+    const course = await read(session,tabKey(tabId));
+    if (typeof course!=='string' || !/^[\w-]{1,128}$/.test(course)) return null;
+    const ctx = courseContext(course,tabId);
+    return await read(session,ctx.ownerKey)===tabId ? ctx : null;
+  }
+  function bind(ctx) {
+    return session.set({[ctx.ownerKey]:ctx.tabId,[tabKey(ctx.tabId)]:ctx.course});
+  }
+  async function release(ctx) {
+    const reverse = tabKey(ctx.tabId);
+    const keys = await read(session,reverse)===ctx.course ? [ctx.ownerKey,reverse] : [ctx.ownerKey];
+    await session.remove(keys);
   }
   function authorized(ctx, view) {
     return view?.course === ctx.course && view.allowed === true && phases.includes(view.phase);
@@ -101,7 +118,44 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
     if (id === ctx.tabId) return id;
     if (!Number.isInteger(id)) return null;
     const tab = await chrome.tabs.get(id).catch(() => null);
-    return context(tab?.url,id)?.key === ctx.key ? id : null;
+    if (!tab) return null;
+    if (context(tab.url,id)?.key===ctx.key) return id;
+    if ((await bound(id))?.key!==ctx.key) return null;
+    // During SSO, the browser may omit the tab URL while its page changes origins.
+    const auth = await authMessage(id,'auth-probe');
+    return auth?.course===ctx.course || (await courseRun(ctx)).state==='login' ? id : null;
+  }
+  function authMessage(tabId,kind,fields = {}) {
+    return chrome.tabs.sendMessage(tabId,{kind,...fields},{frameId:0}).catch(()=>null);
+  }
+  async function loginDetected(sender) {
+    if (sender.frameId!==0) return null;
+    const route = Auth.loginRoute(sender.url);
+    const ctx = route?.course ? await bound(sender.tab?.id) : null;
+    if (!ctx || route.course!==ctx.course) return null;
+    const run = await courseRun(ctx);
+    if (!['running','waiting'].includes(run.state) || !Auth.savedHome(run.home,ctx.course)) return null;
+    if ((await authMessage(ctx.tabId,'auth-probe'))?.course!==ctx.course) return null;
+    const next = {...run,state:'login',revision:run.revision+1,loginWait:{previousState:run.state},note:'登录已失效，正在保留断点'};
+    await write(local,ctx.key,next);
+    return null;
+  }
+  async function resumeLogin(ctx,run,view,tabUrl,ready,returnHome) {
+    const {loginWait,...checkpoint} = run;
+    const home = Auth.savedHome(run.home,ctx.course);
+    if (run.state!=='login' || !home || !['running','waiting'].includes(loginWait?.previousState)) return null;
+    if (ready && (view?.phase==='mastery' || (view?.phase==='result' && run.active?.intent &&
+        run.active.id===view.point && (!run.active.knowledge || run.active.knowledge===view.knowledge)))) {
+      const next = {...checkpoint,state:loginWait.previousState,revision:run.revision+1,note:'已恢复登录前的断点'};
+      await write(local,ctx.key,next);
+      return {resumed:true};
+    }
+    const at = Date.now();
+    const attempts = loginWait.returnAttempts || 0;
+    if (!returnHome || new URL(tabUrl).pathname==='/study/mastery' || attempts>=2 ||
+        (attempts && at-loginWait.returnedAt<3000)) return null;
+    await write(local,ctx.key,{...run,loginWait:{...loginWait,returnAttempts:attempts+1,returnedAt:at}});
+    return {home};
   }
   function checkpoint(run,msg) {
     return run.state === 'running' && run.revision === msg.revision;
@@ -146,24 +200,35 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
   }
   async function admin(msg, sender) {
     const tab = Number.isInteger(msg.tabId) ? await chrome.tabs.get(msg.tabId).catch(()=>null) : null;
-    const ctx = context(tab?.url,tab?.id);
+    const native = context(tab?.url,tab?.id);
+    const ctx = native || (tab ? await bound(tab.id) : null);
     if (!ctx) {
-      if (msg.kind === 'auto-ui') return {ready:false};
+      if (msg.kind === 'auto-ui') return {ready:false,speed:await speed()};
       throw Error('请打开支持的自动练习页面');
     }
     const [run, lease] = await Promise.all([courseRun(ctx),owner(ctx)]);
     const action = msg.kind;
-    const probe = () => chrome.tabs.sendMessage(ctx.tabId,{kind:'auto-probe'},{frameId:0}).catch(()=>null);
+    const probe = () => native ? chrome.tabs.sendMessage(ctx.tabId,{kind:'auto-probe'},{frameId:0}).catch(()=>null) : null;
     const wake = () => { chrome.tabs.sendMessage(ctx.tabId,{kind:'auto-wake'},{frameId:0}).catch(()=>{}); };
     const consented = () => msg.consent === true && msg.consentCourse === ctx.course;
     const batch = run.batch;
     if (action === 'auto-ui') {
       const view = await probe();
       const ready = authorized(ctx,view) && !view.loading;
-      return {ready,course:ctx.course,phase:view?.phase,blocked:view?.blocked,owned:lease===ctx.tabId,
-        occupied:lease!==null && lease!==ctx.tabId,run:runView(run)};
+      const login = run.state==='login' && lease===ctx.tabId ? await authMessage(ctx.tabId,'auth-probe') : null;
+      return {ready,course:ctx.course,phase:view?.phase,blocked:view?.blocked,speed:await speed(),pace:view?.pace,owned:lease===ctx.tabId,
+        occupied:lease!==null && lease!==ctx.tabId,login:login?.course===ctx.course &&
+          {challenge:login.challenge,canSubmit:login.canSubmit},run:runView(run)};
     }
     if (lease !== null && lease !== ctx.tabId) throw Error('请在启动练习的标签页操作');
+    if (action === 'auto-login-submit') {
+      if (msg.agreed!==true) throw Error('请先确认已阅读并同意登录页的协议');
+      if (run.state!=='login' || lease!==ctx.tabId ||
+          !await authMessage(ctx.tabId,'auth-submit',{course:ctx.course,agreed:true})) {
+        throw Error('请在当前登录页继续，出现人机验证时请本人完成');
+      }
+      return true;
+    }
     if (action === 'auto-contribute') {
       const view = await probe();
       if (msg.rights !== true || (lease !== ctx.tabId && !consented()) || !authorized(ctx,view) ||
@@ -188,7 +253,7 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
       const next = {...run,batch:updated,state:waiting?'waiting':'running',revision:run.revision+1,
         note:waiting?'已保存本次导入的答案，等待本轮剩余答案':''};
       await write(local,ctx.key,next);
-      await write(session,ctx.ownerKey,ctx.tabId);
+      await bind(ctx);
       wake();
       return runView(next);
     }
@@ -197,6 +262,7 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
       if (!consented() || !authorized(ctx,view) || view.loading) {
         throw Error(view?.blocked || '该页面未同时确认非计分及允许自动化');
       }
+      if (run.state==='login' && view.phase!=='mastery') throw Error('请返回热力图恢复登录前的断点');
       let nextBatch = batch;
       if (action === 'auto-batch-start' || !batch) {
         if (view.phase!=='mastery' || run.active?.intent) throw Error('请从掌握度热力图开始扫描');
@@ -212,20 +278,24 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
       if (nativePoint(active?.id) && run.state==='paused' && run.note) {
         active = {...active,notes:[...(active.notes || []),run.note]};
       }
-      const home = view.phase==='mastery' && new URL(tab.url).pathname==='/study/mastery' ? tab.url : run.home;
+      const home = (view.phase==='mastery' && Auth.savedHome(tab.url,ctx.course)) || Auth.savedHome(run.home,ctx.course);
       const state = batchWaiting(nextBatch) && !active?.intent ? 'waiting' : 'running';
-      const next = {...run,active,home,batch:nextBatch,state,
+      const {loginWait,...checkpoint} = run;
+      const next = {...checkpoint,active,home,batch:nextBatch,state,
         revision:run.revision+1,note:batchWaiting(nextBatch)?run.note:''};
       await write(local,ctx.key,next);
-      await write(session,ctx.ownerKey,ctx.tabId);
+      await bind(ctx);
       wake();
       return runView(next);
     }
     if (!['auto-pause','auto-stop'].includes(action)) throw Error('未知自动练习操作');
     if (run.state === 'idle' || run.state === 'complete') return run;
-    const next = {...run,state:action==='auto-pause'?'paused':'stopped',revision:run.revision+1};
+    const {loginWait,...checkpoint} = run;
+    const next = {...checkpoint,state:action==='auto-pause'?'paused':'stopped',revision:run.revision+1,
+      ...(loginWait ? {note:'已保留登录前的断点'} : {})};
     await write(local,ctx.key,next);
-    await session.remove(ctx.ownerKey);
+    await release(ctx);
+    chrome.tabs.sendMessage(ctx.tabId,{kind:'auto-interrupt'},{frameId:0}).catch(()=>{});
     return runView(next);
   }
 
@@ -234,11 +304,15 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
     // The sender document URL may still be the initial heatmap URL after a same-course SPA navigation.
     if (sender.frameId!==0 || msg.href!==tabUrl || Study.courseId(sender.url)!==Study.courseId(tabUrl)) return null;
     const ctx = context(tabUrl,sender.tab?.id);
-    if (!ctx || (msg.kind !== 'auto-scope-lost' && !authorized(ctx,msg.view))) return null;
+    if (!ctx || (!['auto-scope-lost','auto-login-resume'].includes(msg.kind) && !authorized(ctx,msg.view))) return null;
     if (msg.view && msg.view.phase!=='mastery' && Study.knowledgeId(tabUrl)!==msg.view.knowledge) return null;
     const run = await courseRun(ctx);
     const action = msg.kind;
     const lease = await owner(ctx);
+    if (action==='auto-login-resume') {
+      if (lease!==ctx.tabId || (await bound(ctx.tabId))?.key!==ctx.key || (msg.view && !authorized(ctx,msg.view))) return null;
+      return resumeLogin(ctx,run,msg.view,tabUrl,msg.ready===true,msg.returnHome===true);
+    }
     if (action === 'auto-scope-lost') {
       if (lease === ctx.tabId && ['running','waiting'].includes(run.state)) {
         const note = msg.reason ? String(msg.reason).slice(0,500) : '当前页未能识别为获准练习，已暂停';
@@ -247,11 +321,21 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
       return null;
     }
     if (action === 'auto-state') {
-      return lease === ctx.tabId ? runView(run) : null;
+      return lease === ctx.tabId ? {...runView(run),speed:await speed()} : null;
     }
     const batch = run.batch;
     if (action==='auto-batch-download' && lease===ctx.tabId && run.state==='waiting' && msg.view.phase==='mastery' &&
         batchWaiting(batch) && batch.exportPending) return exportBatch(ctx,run);
+    if (action==='auto-cancel-intent') {
+      const {active} = run;
+      const interrupted = lease===null && ['paused','stopped'].includes(run.state) && run.revision===msg.revision+1;
+      if (!(interrupted || (lease===ctx.tabId && checkpoint(run,msg))) || msg.view.phase!=='exam' ||
+          active?.id!==msg.view.point || active.knowledge!==msg.view.knowledge || active.result ||
+          !active.intent || active.intent!==msg.intent) return null;
+      const next = {...run,active:{...active,intent:null}};
+      await write(local,ctx.key,next);
+      return runView(next);
+    }
     if (lease !== ctx.tabId || !checkpoint(run,msg)) return null;
     if (action === 'auto-can') return msg.view.phase!=='pending-result' ||
       Boolean(run.active?.intent && run.active.id===msg.view.point);
@@ -363,12 +447,17 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
       if (!Number.isInteger(total) || total < 1 || total > 50 || (current.total && current.total !== total) ||
           !Array.isArray(rows) || (rows.length !== 1 && rows.length !== total)) return null;
       const scanned = {...current.scanned};
+      let changed = current!==active || current.total!==total || !current.knowledge;
       for (const {index,question} of rows) {
         const normalized = Bank.describe(question);
         const key = C.key(normalized);
         if (!Number.isInteger(index) || index < 1 || index > total || (scanned[index] && scanned[index].key !== key)) return null;
-        scanned[index] = {key,question:normalized};
+        if (!scanned[index]) {
+          scanned[index] = {key,question:normalized};
+          changed = true;
+        }
       }
+      if (!changed) return runView(run);
       next = {...run,active:{...current,scanned,total,knowledge:msg.view.knowledge}};
     } else if (action === 'auto-batch-prepare' && phase === 'exam' && batch && !active.intent && coverage(active)) {
       const group = {...active,name:active.name || C.norm(msg.view.name) || point};
@@ -390,10 +479,15 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
     } else if (action === 'auto-verify' && phase === 'exam' && !active.intent && coverage(active)) {
       if (!Array.isArray(msg.rows) || (msg.rows.length !== 1 && msg.rows.length !== active.total)) return null;
       const verified = {...active.verified};
+      let changed = false;
       for (const [index,key] of msg.rows) {
         if (active.scanned[index]?.key !== key || !Object.hasOwn(active.answers,key)) return null;
-        verified[index] = key;
+        if (verified[index]!==key) {
+          verified[index] = key;
+          changed = true;
+        }
       }
+      if (!changed) return runView(run);
       next = {...run,active:{...active,verified}};
     } else if (action === 'auto-intent' && phase === 'exam') {
       if (batch?.stage!=='answer' || active.returning) return null;
@@ -403,8 +497,6 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
       next = {...run,active:{...active,intent:crypto.randomUUID(),...(nativePoint(point) && validId(knowledge) ? {knowledge} : {})}};
       await write(local,ctx.key,next);
       return next.active.intent;
-    } else if (action === 'auto-cancel-intent' && phase === 'exam' && nativePoint(point) && active.intent===msg.intent && !active.result) {
-      next = {...run,active:{...active,intent:null}};
     } else {
       return null;
     }
@@ -414,7 +506,8 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
     return runView(next);
   }
   return (msg,sender) => {
-    if (['auto-ui','auto-start','auto-batch-start','auto-pause','auto-stop','auto-export','auto-import','auto-contribute'].includes(msg.kind)) {
+    if (msg.kind==='auto-login-detected') return loginDetected(sender);
+    if (['auto-ui','auto-start','auto-batch-start','auto-pause','auto-stop','auto-export','auto-import','auto-contribute','auto-login-submit'].includes(msg.kind)) {
       if (sender.url !== popupURL) throw Error('自动练习控制来源无效');
       return admin(msg,sender);
     }

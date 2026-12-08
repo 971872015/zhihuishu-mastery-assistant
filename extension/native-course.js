@@ -25,6 +25,7 @@ function restriction(root) {
   if ([...root.querySelectorAll('iframe')].some(frame=>shown(frame) && /captcha|验证码|人机验证/i.test(
     (frame.title || '')+' '+(frame.getAttribute('src') || '')))) return '平台显示人机验证';
   const text = root.innerText || '';
+  if (/(?:访问|请求|操作)(?:过于|太)频繁|请勿频繁(?:访问|操作)|已达到(?:访问|请求)频率上限/.test(text)) return '平台提示访问频率限制';
   if (/[^\n]{0,25}(?:禁止|严禁|不得|不允许)[^\n。]{0,30}(?:自动(?:化|答题|提交)|脚本|代答|外挂)/.test(text)) return '页面明确禁止自动化';
   if (/(?:本次|本练习|本测试|本题组|此测试|本测验)[^\n。]{0,18}(?<!(?:不|未))计入[^\n。]{0,12}(?:课程成绩|总评|学分)/.test(text)) return '页面明确提示计入课程成绩';
   return null;
