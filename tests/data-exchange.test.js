@@ -114,3 +114,26 @@ test('question text can include words used by the answer feedback controls', ()=
   assert.deepEqual(C.fromReference(question),['回答正确后进入下一步']);
   assert.equal(C.valid({type:'single',options:[{text:'1'},{text:'2'}]},[1]),null);
 });
+
+test('a mastery audit distinguishes unknown and exempt from 80% and preserves prior completion', ()=>{
+  const prior = {b:{mastery:100}};
+  const records = [{id:'a',mastery:0},{id:'b',mastery:80},{id:'c',mastery:100},
+    {id:'d',mastery:null,exempt:true},{id:'e',mastery:null}];
+  const audit = Batch.audit(records,prior);
+  assert.deepEqual(audit.counts,{unstarted:1,partial:1,mastered:1,exempt:1,unknown:1});
+  assert.equal(audit.review,1);
+  assert.equal(audit.points[1].discrepancy,true);
+  assert.equal(prior.b.mastery,100);
+});
+
+test('an explicitly rejected answer cannot be reused from community, local cache or import', async ()=>{
+  const {firstId,initial}=await fixture();
+  const wrong=['甲'];
+  const previous=await Community.fingerprint(firstId,first,wrong);
+  const imported={...initial,answers:{[point]:{[firstId]:wrong}}};
+  const lookup=Batch.sources({[C.key(first)]:{answers:wrong}},{[firstId]:previous},new Map([[firstId,previous]]),
+    {[firstId]:[{answers:wrong}]});
+  assert.equal(await lookup(imported,point,firstId,first),null);
+  const corrected={...imported,answers:{[point]:{[firstId]:['乙']}}};
+  assert.deepEqual(await lookup(corrected,point,firstId,first),{answers:['乙'],source:'chat'});
+});

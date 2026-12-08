@@ -30,7 +30,7 @@ const MSAChatBatch = (() => {
     return {batch:{...batch,questions,points:{...batch.points,[active.id]:point}},entries};
   }
 
-  function sources(legacy, certified, community) {
+  function sources(legacy, certified, community, rejected = {}) {
     const memo = new Map();
     async function saved(id, question) {
       if (certified[id] === null) return null;
@@ -42,10 +42,13 @@ const MSAChatBatch = (() => {
       return remote ? {answers:remote,source:'community'} : local && {answers:local,source:'bank'};
     }
     return async (batch, point, id, question) => {
+      const allowed = answer=>answer && !(rejected[id] || []).some(row=>Bank.sameAnswers(row.answers,answer.answers));
       const imported = C.valid(question,batch.answers[point]?.[id]);
-      if (batch.points[point]?.review?.includes(id)) return imported && {answers:imported,source:'chat'};
+      const submitted = imported && {answers:imported,source:'chat'};
+      if (batch.points[point]?.review?.includes(id)) return allowed(submitted) ? submitted : null;
       if (!memo.has(id)) memo.set(id,saved(id,question));
-      return await memo.get(id) || (imported && {answers:imported,source:'chat'});
+      const prior = await memo.get(id);
+      return allowed(prior) ? prior : allowed(submitted) ? submitted : null;
     };
   }
 
@@ -101,7 +104,13 @@ const MSAChatBatch = (() => {
       const {stem,type,options} = batch.questions[id];
       return {id,stem,type,options:options.map(option=>option.text)};
     });
-    return {schema:2,courseId,batchId:batch.id,round:batch.round,points,questions,answerFormat:{
+    const feedback = remaining ? points.flatMap(({id,questionIds})=>{
+      const point = batch.points[id];
+      if (!point.failed) return [];
+      return [{pointId:id,score:point.failed.score,questions:questionIds.map(questionId=>({
+        questionId,previous:point.failed.answers[questionId],...point.failed.feedback[questionId]}))}];
+    }) : [];
+    return {schema:2,courseId,batchId:batch.id,round:batch.round,points,questions,...(feedback.length ? {feedback} : {}),answerFormat:{
       instructions:[
         '生成 UTF-8 的 answers.json，只输出 JSON。保留 schema、courseId、batchId 和 round。',
         '按 points 列出各知识点答案。pointId 使用知识点 id，questionId 使用该知识点的 questionIds 中的标识。',
@@ -121,6 +130,7 @@ const MSAChatBatch = (() => {
     if (data?.schema !== 2 || !scope || data.batchId !== batch.id || data.round !== batch.round ||
         !Array.isArray(data.points) || !data.points.length) throw Error('答案的课程、批次或轮次与本次导出不符');
     const answers = {...batch.answers};
+    const revisions = {...batch.revisions};
     const seen = new Set();
     for (const row of data.points) {
       const id = row?.pointId;
@@ -131,17 +141,44 @@ const MSAChatBatch = (() => {
       }
       seen.add(id);
       const pointAnswers = {...answers[id]};
+      const changes = {};
       const answered = new Set();
       for (const item of row.answers) {
         const qid = item?.questionId;
         if (!allowed.includes(qid) || answered.has(qid)) throw Error(point.name+' 含未知、错配或重复的题目标识');
         try { [,pointAnswers[qid]] = Bank.checked(batch.questions[qid],item.answers); }
         catch (error) { throw Error(point.name+' 的题目 '+qid.slice(0,8)+'：'+error.message); }
+        if (point.review?.includes(qid)) {
+          const old = answers[id]?.[qid] || point.failed?.answers[qid];
+          const evidence = point.failed?.feedback[qid];
+          if (evidence && !Bank.sameAnswers(evidence.expected,pointAnswers[qid])) {
+            throw Error(point.name+' 的修订与平台明确给出的参考答案不一致');
+          }
+          if (!Bank.sameAnswers(old,pointAnswers[qid])) changes[qid] = {before:old || null,after:pointAnswers[qid]};
+        }
         answered.add(qid);
       }
+      if (point.failed && point.issue && !point.issue.questionIds.some(qid=>!pointAnswers[qid]) &&
+          point.issue.questionIds.every(qid=>Bank.sameAnswers(point.failed.answers[qid],pointAnswers[qid]))) {
+        throw Error(point.name+' 的答案与上次未满分提交相同，请复核后再提交');
+      }
+      if (Object.keys(changes).length) revisions[id] = [...(revisions[id] || []),{at:new Date().toISOString(),round:batch.round,changes}];
       answers[id] = pointAnswers;
     }
-    return {...batch,stage:batch.stage === 'ready' ? 'answer' : 'remaining',answers,exportPending:false};
+    return {...batch,stage:batch.stage === 'ready' ? 'answer' : 'remaining',answers,revisions,exportPending:false};
+  }
+
+  function audit(rows,done) {
+    const counts = {unstarted:0,partial:0,mastered:0,exempt:0,unknown:0};
+    const points = rows.map(row=>{
+      const {id,name,mastery,exempt} = row;
+      const status = exempt ? 'exempt' : mastery===null ? 'unknown' :
+        mastery===100 ? 'mastered' : mastery===0 ? 'unstarted' : 'partial';
+      counts[status]++;
+      return {id,name,mastery,status,discrepancy:done[id]?.mastery===100 && ['unstarted','partial'].includes(status)};
+    });
+    const review = points.filter(row=>row.status==='partial' || row.discrepancy).length;
+    return {at:new Date().toISOString(),counts,points,review};
   }
 
   async function download(batch) {
@@ -155,7 +192,7 @@ const MSAChatBatch = (() => {
     if (!reply?.started) throw Error('下载页面未响应');
   }
 
-  return {create,catalog,sources,summarize,reconcileRemaining,exchange,importAnswers,download};
+  return {create,catalog,sources,summarize,reconcileRemaining,exchange,importAnswers,download,audit};
 })();
 
 if (typeof module !== 'undefined') module.exports = MSAChatBatch;

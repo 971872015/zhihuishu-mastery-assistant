@@ -9,6 +9,8 @@ let communityStatus;
 let refreshing = false;
 let pendingAction = false;
 let pickingAnswerFile = false;
+let masteryAudit;
+let correctionFile;
 let speedSetting;
 
 const labels = {idle:'待开始',running:'自动答题中',waiting:'等待导入答案',login:'等待恢复登录',paused:'已暂停',stopped:'已停止',complete:'已完成'};
@@ -55,6 +57,10 @@ function showAuto(value) {
   const remaining = stage==='remaining';
   const waiting = stage==='ready' || remaining;
   const canExchange = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked) && waiting;
+  const canAudit = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked);
+  $('mastery-scan').disabled = !canAudit;
+  $('mastery-queue').disabled = !canAudit || !masteryAudit || Boolean(run?.active) || ['running','idle','login'].includes(state);
+  $('review-open').disabled = !canExchange || !remaining;
   const done = Object.keys(run?.done || {}).length;
   const pending = run?.pendingPoints?.length;
   $('auto-summary').textContent = occupied ? '另一个标签页正在运行' : state==='login' ? labels.login : !ready ? '等待打开获准课程' :
@@ -112,6 +118,9 @@ async function refresh() {
     if (scope!==nextScope) {
       scope = nextScope;
       $('auto-consent').checked = Boolean(auto.owned);
+      masteryAudit = correctionFile = null;
+      showAudit();
+      $('review-form').hidden = true;
       $('login-agreement').checked = false;
     }
     showAuto(auto);
@@ -203,6 +212,94 @@ exchange('import').onclick = () => {
   if (exchange('file').files.length || exchange('raw').value.trim()) return act(importAnswers);
   pickingAnswerFile = true;
   exchange('file').click();
+};
+
+function showAudit() {
+  const names = {unstarted:'未完成',partial:'部分掌握',mastered:'100%',exempt:'免考',unknown:'无法识别'};
+  $('mastery-audit-status').textContent = masteryAudit ? [
+    ...Object.entries(masteryAudit.counts).map(([key,count])=>names[key]+' '+count),
+    '待纠错 '+masteryAudit.review
+  ].join(' · ') : '';
+  $('mastery-audit-list').replaceChildren(...(masteryAudit?.points || []).flatMap(row=>{
+    const low = ['unstarted','partial'].includes(row.status);
+    if ($('mastery-only-low').checked && !low) return [];
+    const label = document.createElement('label');
+    label.className = 'check';
+    if (low) {
+      const pick = document.createElement('input');
+      pick.type = 'checkbox';
+      pick.value = row.id;
+      label.append(pick);
+    }
+    label.append(row.name+' · '+(row.mastery===null ? names[row.status] : row.mastery+'%')+(row.discrepancy?' · 与历史记录不一致':''));
+    return [label];
+  }));
+}
+$('mastery-only-low').onchange = showAudit;
+$('mastery-scan').onclick = () => act(async()=>{
+  masteryAudit = await call('auto-mastery-scan',consent());
+  showAudit();
+});
+$('mastery-queue').onclick = () => act(async()=>{
+  const ids = [...$('mastery-audit-list').querySelectorAll('input:checked')].map(input=>input.value);
+  if (!ids.length) throw Error('请选择要复核的知识点');
+  const {count} = await call('auto-review-queue',{...consent(),ids});
+  message(count ? '已加入 '+count+' 个知识点' : '所选知识点已在队列、已达到 100% 或尚无已采集题组');
+});
+
+function showCorrection() {
+  const point = correctionFile.points.find(row=>row.id===$('review-point').value);
+  const evidence = correctionFile.feedback?.find(row=>row.pointId===point.id);
+  const questions = new Map(correctionFile.questions.map(row=>[row.id,row]));
+  $('review-evidence').textContent = evidence?.score?.total ? '上次答对 '+evidence.score.correct+'/'+evidence.score.total+'。只有页面明确显示的反馈才会标出。' : point.reason || '';
+  $('review-questions').replaceChildren(...point.questionIds.map(id=>{
+    const question = questions.get(id);
+    const observed = evidence?.questions.find(row=>row.questionId===id);
+    const field = document.createElement('fieldset');
+    field.dataset.questionId = id;
+    const title = document.createElement('legend');
+    title.textContent = question.stem;
+    field.append(title);
+    if (observed?.previous || observed?.explanation || observed?.expected) {
+      const note = document.createElement('p');
+      note.textContent = [observed.previous?.length ? '上次选择 '+observed.previous.join('、') : '',
+        observed.expected?.length ? '平台参考答案 '+observed.expected.join('、') : '',observed.explanation].filter(Boolean).join(' · ');
+      field.append(note);
+    }
+    for (const option of question.options) {
+      const label = document.createElement('label');
+      label.className = 'check';
+      const input = document.createElement('input');
+      input.type = question.type==='multi' ? 'checkbox' : 'radio';
+      input.name = id;
+      input.value = option;
+      label.append(input,option);
+      field.append(label);
+    }
+    return field;
+  }));
+}
+$('review-open').onclick = () => act(async()=>{
+  correctionFile = await call('auto-export',consent());
+  $('review-point').replaceChildren(...correctionFile.points.map(row=>new Option(row.name,row.id)));
+  showCorrection();
+  $('review-form').hidden = false;
+});
+$('review-point').onchange = showCorrection;
+$('review-form').onsubmit = event=>{
+  event.preventDefault();
+  void act(async()=>{
+    const {schema,courseId,batchId,round} = correctionFile;
+    const answers = [...$('review-questions').querySelectorAll('fieldset')].flatMap(field=>{
+      const chosen = [...field.querySelectorAll('input:checked')].map(input=>input.value);
+      return chosen.length ? [{questionId:field.dataset.questionId,answers:chosen}] : [];
+    });
+    if (!answers.length) throw Error('请选择至少一题的修正答案');
+    const raw = JSON.stringify({schema,courseId,batchId,round,points:[{pointId:$('review-point').value,answers}]});
+    await call('auto-import',{...consent(),raw});
+    $('review-form').hidden = true;
+    message('修订已保存');
+  });
 };
 
 for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => $(button.dataset.close).close();

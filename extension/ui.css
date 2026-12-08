@@ -52,3 +52,6 @@ h2 { margin: 0 0 8px; font-size: 16px; }
 .dialog-actions { justify-content: flex-end; margin-top: 10px; }
 summary { cursor: pointer; font-weight: 600; }
 [hidden], .notice:empty, .exchange p:empty { display: none !important; }
+.review-list { max-height: 230px; overflow: auto; }
+.review-list fieldset { margin: 8px 0; }
+#mastery-review { margin-top: 8px; }

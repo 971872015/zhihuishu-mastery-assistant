@@ -1,8 +1,9 @@
 'use strict';
 
-function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, session, read, write, community, speed}) {
+function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, session, read, write, community, speed, armRecovery}) {
   const popupURL = chrome.runtime.getURL('popup.html');
   const verifiedKey = 'verified-fingerprints-v1';
+  const rejectedKey = 'rejected-answers-v1';
   const Chat = MSAChatBatch;
   const phases = ['mastery','exam','result','pending-result'];
   const validId = id => typeof id === 'string' && /^[a-zA-Z0-9][\w-]{0,127}$/.test(id);
@@ -16,7 +17,7 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
   const batchWaiting = batch => ['ready','remaining'].includes(batch?.stage);
   const pending = run => Object.keys(run.recovery || {}).filter(id=>!run.recovery[id].resolvedAt);
   function runView(run) {
-    const {batch,recovery,previousResults,legacyCheckpoints,loginWait,...view} = run;
+    const {batch,recovery,previousResults,legacyCheckpoints,loginWait,masteryHistory,...view} = run;
     if (view.active?.preLoginScan) {
       const {preLoginScan,...active} = view.active;
       view.active = active;
@@ -46,8 +47,8 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
   }
 
   async function lookup() {
-    const [rows,shared] = await Promise.all([local.get(['bank',verifiedKey]),community()]);
-    return Chat.sources(rows.bank || {},rows[verifiedKey] || {},shared.entries);
+    const [rows,shared] = await Promise.all([local.get(['bank',verifiedKey,rejectedKey]),community()]);
+    return Chat.sources(rows.bank || {},rows[verifiedKey] || {},shared.entries,rows[rejectedKey]);
   }
 
   async function cacheVerified(checkpoint) {
@@ -55,13 +56,15 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     if (!result || result.correct !== result.total || result.total !== checkpoint.total || !coverage(checkpoint)) return null;
     const rows = ordered(checkpoint);
     if (rows.some(({key},index)=>checkpoint.verified?.[index+1] !== key || !checkpoint.answers?.[key])) return null;
-    const cache = await read(local,verifiedKey) || {};
+    const stored = await local.get([verifiedKey,rejectedKey]);
+    const cache = stored[verifiedKey] || {};
     const ids = new Set();
     for (const {key,question} of rows) {
       const id = await Community.questionId(question);
       const entry = await Community.fingerprint(id,question,checkpoint.answers[key].answers);
       if (!entry) continue;
-      if (Object.hasOwn(cache,id) && cache[id]?.answer !== entry.answer) cache[id] = null;
+      const removed = (stored[rejectedKey]?.[id] || []).some(row=>row.fingerprint===cache[id]?.answer);
+      if (Object.hasOwn(cache,id) && cache[id]?.answer !== entry.answer && !removed) cache[id] = null;
       else {
         cache[id] = entry;
         ids.add(id);
@@ -106,8 +109,9 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     const ctx = courseContext(course,tabId);
     return await read(session,ctx.ownerKey)===tabId ? ctx : null;
   }
-  function bind(ctx) {
-    return session.set({[ctx.ownerKey]:ctx.tabId,[tabKey(ctx.tabId)]:ctx.course});
+  async function bind(ctx) {
+    await session.set({[ctx.ownerKey]:ctx.tabId,[tabKey(ctx.tabId)]:ctx.course});
+    await armRecovery?.();
   }
   async function release(ctx) {
     const reverse = tabKey(ctx.tabId);
@@ -213,6 +217,32 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     return {...batch,answers,points:{...batch.points,[id]:{...point,issue:{reason,questionIds},
       ...(forgetAnswers ? {review:questionIds} : {})}}};
   }
+  async function correctionInfo(checkpoint) {
+    const answers = {};
+    const feedback = {};
+    for (const {key,question} of Object.values(checkpoint.scanned || {})) {
+      const response = checkpoint.answers?.[key]?.answers;
+      if (!response) continue;
+      const id = await Community.questionId(question);
+      answers[id] = response;
+      const evidence = checkpoint.result?.feedback?.find(row=>row.key===key);
+      if (evidence) feedback[id] = {expected:evidence.expected,explanation:evidence.explanation};
+    }
+    const {correct,total,mastery} = checkpoint.result || {};
+    return {score:{correct,total,mastery},answers,feedback};
+  }
+  async function reviewBatch(run) {
+    const batch = run.batch;
+    if (batch.stage!=='remaining') return batch;
+    const points = {...batch.points};
+    const history = Object.values(run.previousResults || {}).reverse();
+    for (const [id,point] of Object.entries(points)) {
+      if (!point.review?.length || !point.issue || point.failed) continue;
+      const prior = history.find(row=>row.id===id && row.result);
+      if (prior) points[id] = {...point,failed:await correctionInfo(prior)};
+    }
+    return {...batch,points};
+  }
   async function admin(msg, sender) {
     const tab = Number.isInteger(msg.tabId) ? await chrome.tabs.get(msg.tabId).catch(()=>null) : null;
     const native = context(tab?.url,tab?.id);
@@ -236,6 +266,33 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
           {challenge:login.challenge,canSubmit:login.canSubmit},run:runView(run)};
     }
     if (lease !== null && lease !== ctx.tabId) throw Error('请在启动练习的标签页操作');
+    if (action==='auto-mastery-scan' || action==='auto-review-queue') {
+      const snapshot = await chrome.tabs.sendMessage(ctx.tabId,{kind:'mastery-probe'},{frameId:0}).catch(()=>null);
+      if ((lease!==ctx.tabId && !consented()) || snapshot?.course!==ctx.course || !snapshot.rows.length ||
+          snapshot.rows.length>2000 || snapshot.rows.some(row=>!nativePoint(row.id) ||
+            (row.mastery!==null && !validMastery(row.mastery)))) throw Error('请在当前获准课程的完整热力图操作');
+      const audit = Chat.audit(snapshot.rows,run.done);
+      await write(local,'mastery-audit:'+ctx.course,audit);
+      if (action==='auto-mastery-scan') return audit;
+      if (!batch || ['running','login','idle'].includes(run.state) || run.active || batch.stage==='scan') {
+        throw Error('请先完成当前处理中的知识点，再加入纠错队列');
+      }
+      const selected = new Set(Array.isArray(msg.ids) ? msg.ids : []);
+      let updated = {...batch,stage:'remaining',round:batch.round+(batch.stage==='remaining'?0:1),
+        exportPending:false,missing:undefined};
+      let count = 0;
+      const history = Object.values(run.previousResults || {}).reverse();
+      for (const row of audit.points) {
+        const point = updated.points[row.id];
+        if (!selected.has(row.id) || !['unstarted','partial'].includes(row.status) || !point?.questionIds.length || point.issue) continue;
+        const previous = history.find(entry=>entry.id===row.id && entry.result);
+        updated = defer(updated,row.id,'热力图显示 '+row.mastery+'%，待复核答案',point.questionIds,true);
+        if (previous) updated.points[row.id].failed = await correctionInfo(previous);
+        count++;
+      }
+      if (count) await write(local,ctx.key,{...run,batch:updated,state:'waiting',revision:run.revision+1});
+      return {count};
+    }
     if (action === 'auto-login-submit') {
       if (msg.agreed!==true) throw Error('请先确认已阅读并同意登录页的协议');
       if (run.state!=='login' || lease!==ctx.tabId ||
@@ -258,11 +315,12 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
       if (!authorized(ctx,view) || view.phase !== 'mastery' || (lease !== ctx.tabId && !consented())) {
         throw Error('请在当前已授权课程的热力图操作，必要时重新勾选课程授权');
       }
+      const review = await reviewBatch(run);
       if (action === 'auto-export') {
-        const measured = batch.stage === 'ready' ? await Chat.summarize(batch,await lookup()) : batch;
+        const measured = batch.stage === 'ready' ? await Chat.summarize(review,await lookup()) : review;
         return Chat.exchange(measured);
       }
-      const imported = await Chat.summarize(Chat.importAnswers(batch,ctx.course,msg.raw),await lookup());
+      const imported = await Chat.summarize(Chat.importAnswers(review,ctx.course,msg.raw),await lookup());
       const updated = imported.stage==='remaining' ? Chat.reconcileRemaining(imported) : imported;
       const waiting = batchWaiting(updated);
       const next = {...run,batch:updated,state:waiting?'waiting':'running',revision:run.revision+1,
@@ -359,6 +417,7 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     const active = run.active;
     let next;
     let verifiedCache;
+    let rejected;
     if (action === 'auto-fail') {
       next = {...run,state:'paused',revision:run.revision+1,note:String(msg.reason).slice(0,500)};
     } else if (action === 'auto-claim' && phase === 'mastery') {
@@ -368,8 +427,10 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
       if (batch && (!['scan','answer'].includes(batch.stage) || !C.norm(msg.name) || C.norm(msg.name).length > 300 ||
           (batch.stage==='scan' && Object.hasOwn(batch.points,point)) || batch.points[point]?.issue)) return null;
       const done = {...run.done};
+      const prior = batch?.stage!=='scan' && done[point];
       if (batch?.stage !== 'scan') delete done[point];
       next = {...run,active:{...newPoint(point),...((batch || nativePoint(point)) ? {name:C.norm(msg.name)} : {})},done};
+      if (prior) next.masteryHistory = {...run.masteryHistory,[point]:[...(run.masteryHistory?.[point] || []),prior]};
       if (Number.isInteger(msg.courseTotal) && msg.courseTotal>0 && msg.courseTotal<=2000) {
         next.courseTotal = msg.courseTotal;
         if (batch) next.batch = {...batch,total:msg.courseTotal};
@@ -414,7 +475,15 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
       const {correct,total,mastery} = msg;
       const nativeResult = nativePoint(point) && mastery === null;
       if (!Number.isInteger(correct) || correct < 0 || correct > total || total !== target.total || (!validMastery(mastery) && !nativeResult)) return null;
-      const saved = {...target,result:{correct,total,mastery,at:Date.now()}};
+      const feedback = [];
+      for (const item of Array.isArray(msg.feedback) ? msg.feedback.slice(0,50) : []) {
+        const row = Object.values(target.scanned || {}).find(row=>row.key===item?.key);
+        const answers = row && C.valid(row.question,item.expected);
+        if (answers && !feedback.some(entry=>entry.key===item.key)) {
+          feedback.push({key:item.key,expected:answers,explanation:C.norm(item.explanation).slice(0,2000)});
+        }
+      }
+      const saved = {...target,result:{correct,total,mastery,at:Date.now(),...(feedback.length ? {feedback} : {})}};
       next = {...run,active:saved,...(pendingCheckpoint ? {recovery:{...run.recovery,
         [point]:{...pendingCheckpoint,checkpoint:saved,resolvedAt:new Date().toISOString()}}} : {})};
     } else if (!active || active.id !== point) {
@@ -449,9 +518,24 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
       const resultAcceptable = mastery === 100 || (mastery === null && correct === total);
       if (batch && !resultAcceptable) {
         const logged = await Chat.catalog(batch,active);
+        const failed = await correctionInfo(active);
+        const known = Object.entries(failed.feedback).filter(([id,row])=>
+          failed.answers[id] && !Bank.sameAnswers(failed.answers[id],row.expected));
+        const exact = known.length>0 && known.length===total-correct;
+        const questionIds = exact ? known.map(([id])=>id) : logged.batch.points[point].questionIds;
+        const queued = defer(logged.batch,point,'提交后仅答对 '+correct+'/'+total+'，未核验 100% 掌握度',questionIds,true);
+        queued.points[point].failed = failed;
+        if (exact) {
+          queued.answers[point] = Object.fromEntries(Object.entries(failed.answers).filter(([id])=>!questionIds.includes(id)));
+          rejected = await read(local,rejectedKey) || {};
+          for (const id of questionIds) {
+            const entry = await Community.fingerprint(id,queued.questions[id],failed.answers[id]);
+            if (!entry || rejected[id]?.some(row=>row.fingerprint===entry.answer)) continue;
+            rejected[id] = [...(rejected[id] || []),{answers:failed.answers[id],fingerprint:entry.answer,at:Date.now()}];
+          }
+        }
         next = {...run,active:null,previousResults:{...run.previousResults,[active.intent]:active},
-          batch:defer(logged.batch,point,'提交后仅答对 '+correct+'/'+total+'，未核验 100% 掌握度',
-          logged.batch.points[point].questionIds,true)};
+          batch:queued};
       } else return runView(run);
     } else if (action === 'auto-scan' && phase === 'exam' && !active.intent) {
       const {rows,total} = msg;
@@ -517,13 +601,15 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
       return null;
     }
     if (next.state==='running' && batchWaiting(next.batch) && !next.active) next.state = 'waiting';
-    if (verifiedCache) await local.set({[ctx.key]:next,[verifiedKey]:verifiedCache.cache});
+    if (verifiedCache || rejected) await local.set({[ctx.key]:next,...(verifiedCache ? {[verifiedKey]:verifiedCache.cache} : {}),
+      ...(rejected ? {[rejectedKey]:rejected} : {})});
     else await write(local,ctx.key,next);
     return runView(next);
   }
   return (msg,sender) => {
     if (msg.kind==='auto-login-detected') return loginDetected(sender);
-    if (['auto-ui','auto-start','auto-batch-start','auto-pause','auto-stop','auto-export','auto-import','auto-contribute','auto-login-submit'].includes(msg.kind)) {
+    if (['auto-ui','auto-start','auto-batch-start','auto-pause','auto-stop','auto-export','auto-import','auto-contribute','auto-login-submit',
+      'auto-mastery-scan','auto-review-queue'].includes(msg.kind)) {
       if (sender.url !== popupURL) throw Error('自动练习控制来源无效');
       return admin(msg,sender);
     }

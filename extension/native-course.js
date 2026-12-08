@@ -226,6 +226,12 @@ function result(root) {
   return {correct:correct ?? (fraction ? Number(fraction[1]) : null),total:total ?? (fraction ? Number(fraction[2]) : null),
     mastery:mastery.length===1 && Number(mastery[0])<=100 ? Number(mastery[0]) : null};
 }
+function feedback(root) {
+  return C.parse(root.innerText).flatMap(question=>{
+    const expected = C.fromReference(question);
+    return expected ? [{key:C.key(question),expected,explanation:C.norm(question.explanation).slice(0,2000)}] : [];
+  }).slice(0,50);
+}
 globalThis.MSANativeCourse={inspect,restriction,cards,pointButton,revealPoint,form,button,incomplete,masteryBack,historyReturns,
-  selected,questionText,completeCard,result};
+  selected,questionText,completeCard,result,feedback};
 })();

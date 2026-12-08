@@ -104,6 +104,15 @@ function result(id){
     const nums=main.querySelectorAll('.line1-count-total-num');
     nums[0].textContent=group.length;nums[1].textContent=scores[id].correct;
     main.querySelector('.charts-label-rate').textContent=scores[id].mastery+'%';
+    if(id===extra.id && scores[id].correct<group.length) {
+      const q=extra.question;
+      const type={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
+      const options=q.options.map(option=>option.key+'. '+option.text);
+      const expected=q.options.filter(option=>extra.answers.includes(option.text)).map(option=>option.key).join('');
+      const review=document.createElement('pre');
+      review.textContent=[type,'1、 '+q.stem,...options,'参考答案：'+expected,'答案解析：合成题的审核说明'].join('\\n');
+      main.append(review);
+    }
     if(timed) trace({type:'score-ready',id});
   },320);
 }
@@ -230,6 +239,31 @@ module.exports = async args => {
   log('msa006_return_pass',{nativeExamClose:7,resumeFromResult:true,consecutiveFullLoops:5,mastered:6,
     nativeArrow:true,browserBack:true,savedHeatmapFallback:true,resultCommittedBeforeReturn:true,waitedForHeatmapCards:true,
     lowScoreExported:true,duplicateSubmissions:0});
+  const audit = await value('auto-mastery-scan',props);
+  assert.equal(audit.counts.mastered,6);
+  assert.equal(audit.counts.partial,1);
+  assert.equal(audit.points.find(row=>row.id===last.id).mastery,80);
+  const review = await value('auto-export',props);
+  assert.deepEqual(review.points[0].questionIds,[badQuestion.id]);
+  assert.deepEqual(review.feedback[0].questions[0].expected,correct[badQuestion.id]);
+  const file = {schema:review.schema,courseId:review.courseId,batchId:review.batchId,round:review.round,
+    points:[{pointId:last.id,answers:[{questionId:badQuestion.id,answers:correct[badQuestion.id]}]}]};
+  const other = await open('about:blank');
+  await other.activate();
+  await wait(()=>evaluate(tab,'document.hidden'));
+  await value('auto-import',{...props,raw:JSON.stringify(file)});
+  const corrected=await wait(async()=>{
+    const state=await storage();
+    if(state.state==='paused') throw Error(state.note);
+    return state.state==='complete' && state;
+  },35000);
+  assert.equal(corrected.done[last.id].result.correct,5);
+  assert.equal(corrected.done[last.id].mastery,100);
+  assert.deepEqual(corrected.batch.revisions[last.id][0].changes[badQuestion.id],
+    {before:badAnswer.answers,after:correct[badQuestion.id]});
+  assert.equal((await value('auto-mastery-scan',props)).counts.mastered,7);
+  assert.equal((await trace()).filter(row=>row.type==='submit' && row.id===last.name).length,2);
+  log('mastery_correction_pass',{before:80,after:100,feedbackMatched:true,historyPreserved:true,background:true});
   return 1;
 };
 module.exports.openFixture = openFixture;

@@ -17,7 +17,7 @@ const supportedOrigins = new Set([
 
 async function checkPermissions({evaluate,popup}) {
   const permissions = await evaluate(popup,'chrome.permissions.getAll()');
-  assert.deepEqual(permissions.permissions.sort(),['offscreen','storage']);
+  assert.deepEqual(permissions.permissions.sort(),['alarms','offscreen','storage']);
   assert.ok(permissions.origins.includes('https://' + courseHost + '/*'));
   assert.ok(permissions.origins.includes('https://raw.githubusercontent.com/*'));
   assert.ok(permissions.origins.every(origin=>supportedOrigins.has(origin)),JSON.stringify(permissions.origins));

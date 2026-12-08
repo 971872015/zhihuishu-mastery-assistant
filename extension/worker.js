@@ -10,6 +10,7 @@ const read = async (area,key) => (await area.get(key))[key];
 const write = (area,key,value) => area.set({[key]:value});
 const communityKey = 'community-cache-v1';
 const speedKey = 'operation-speed-v1';
+const practiceAlarm = 'practice-recovery';
 let communityLoad;
 let synchronization;
 let mutations = Promise.resolve();
@@ -64,8 +65,36 @@ async function syncCommunity(source) {
   finally { synchronization = null; }
 }
 
+async function armRecovery() {
+  if (!await chrome.alarms.get(practiceAlarm)) await chrome.alarms.create(practiceAlarm,{periodInMinutes:0.5});
+}
+
+async function nudge(tabId) {
+  const course = await read(session,'auto-owner-tab:'+tabId);
+  if (!course || await read(session,'owner:auto-v2:course:'+course)!==tabId) return false;
+  const task = await read(local,'auto-v2:course:'+course);
+  if (!['running','waiting','login'].includes(task?.state)) return false;
+  const tab = await chrome.tabs.get(tabId).catch(()=>null);
+  if (!tab) return false;
+  if (!tab.discarded && !tab.frozen && MSAStudy.courseId(tab.url)===course) {
+    await chrome.tabs.sendMessage(tabId,{kind:'auto-wake'},{frameId:0}).catch(()=>null);
+  }
+  return true;
+}
+
+chrome.alarms.onAlarm.addListener(alarm=>{
+  if (alarm.name!==practiceAlarm) return;
+  void session.get(null).then(async all=>{
+    const tabs = Object.keys(all).filter(key=>/^auto-owner-tab:\d+$/.test(key)).map(key=>Number(key.slice(15)));
+    if (!(await Promise.all(tabs.map(nudge))).some(Boolean)) await chrome.alarms.clear(practiceAlarm);
+  }).catch(()=>{});
+});
+chrome.tabs.onUpdated.addListener((tabId,change)=>{
+  if (change.status==='complete' || change.frozen===false) void nudge(tabId).catch(()=>{});
+});
+
 const automatic = createAutoWorker({chrome,C:MSA,Study:MSAStudy,Auth:MSAAuthRecovery,Bank:MSABank,Community:MSACommunity,
-  local,session,read,write,community,speed});
+  local,session,read,write,community,speed,armRecovery});
 
 async function handle(message, sender) {
   if (sender.id!==chrome.runtime.id) throw Error('来源无效');

@@ -73,6 +73,24 @@
         <textarea data-id="raw" rows="3" aria-label="答案 JSON" disabled></textarea>
       </details>
     </section>
+    <details id="mastery-review">
+      <summary>熟练度扫描与纠错</summary>
+      <div class="actions">
+        <button id="mastery-scan" disabled>扫描熟练度</button>
+        <button id="review-open" disabled>查看待纠错题目</button>
+        <button id="mastery-queue" disabled>将所选项加入纠错</button>
+      </div>
+      <p id="mastery-audit-status" class="secondary" role="status"></p>
+      <label class="check"><input id="mastery-only-low" type="checkbox" checked> 仅显示不足 100% 的知识点</label>
+      <div id="mastery-audit-list" class="review-list"></div>
+      <form id="review-form" hidden>
+        <label for="review-point">待纠错知识点</label>
+        <select id="review-point"></select>
+        <p id="review-evidence" class="secondary"></p>
+        <div id="review-questions" class="review-list"></div>
+        <button type="submit">保存修订并继续</button>
+      </form>
+    </details>
   </div>
 
   <p id="msg" role="status" class="notice"></p>

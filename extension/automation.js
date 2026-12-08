@@ -109,6 +109,17 @@ function mount() {
   let scopeMissingSince;
   let scopeReported = false;
   let loginResultSince;
+  let pollPending = false;
+  function schedulePoll() {
+    if (pollPending) return;
+    pollPending = true;
+    // The worker timer is independent of the course tab's throttled and suspended timers.
+    const wait = chrome.runtime.sendMessage({kind:'operation-timer',ms:1000});
+    Promise.resolve(wait).catch(()=>null).finally(()=>{
+      pollPending = false;
+      void tick();
+    });
+  }
   function configureSpeed(speed) {
     if (speed?.revision >= speedRevision) {
       speedRevision = speed.revision;
@@ -367,7 +378,7 @@ function mount() {
       const score = Native.result(surface.root);
       const expected = active?.total ?? (run.pendingPoints?.includes(view.point) ? score.total : undefined);
       if (!validScore(score,expected)) return recoverResult(surface,run);
-      const next = await send('result',score);
+      const next = await send('result',{...score,feedback:Native.feedback(surface.root)});
       if (!next) throw Error('结果页与待确认的提交不一致');
     }
     await returnToMastery(surface,run);
@@ -415,7 +426,8 @@ function mount() {
     else if (next?.home && current(surface) && Auth.savedHome(next.home,course)===next.home) location.assign(next.home);
   }
   async function tick() {
-    if (busy || Date.now() < nextPoll) return;
+    if (busy) return;
+    if (Date.now() < nextPoll) return schedulePoll();
     const surface = inspect();
     if (surface && !surface.view.allowed) {
       nextPoll = Date.now()+1500;
@@ -517,6 +529,7 @@ function mount() {
     } finally {
       busy = false;
       if (queued) { queued = false; queueMicrotask(tick); }
+      if (['running','waiting','login'].includes(run?.state)) schedulePoll();
     }
   }
   function wake() {
@@ -530,6 +543,13 @@ function mount() {
       const view = inspect()?.view;
       reply(view ? {...view,pace:pacer.status()} : null);
     }
+    if (message?.kind === 'mastery-probe' && !sender.tab) {
+      const surface = inspect();
+      if (!surface?.view.allowed || surface.view.phase!=='mastery' || surface.view.loading) return reply(null);
+      const cards = Native.cards(surface.root);
+      return reply(validMasteryCards(cards) ? {course:surface.view.course,rows:cards.list.map(({id,name,mastery,exempt})=>
+        ({id,name,mastery,exempt:exempt===true}))} : null);
+    }
     if (message?.kind === 'auto-wake') wake();
     if (message?.kind === 'auto-interrupt') {
       pacer.cancel();
@@ -541,11 +561,14 @@ function mount() {
   });
   const observer = new MutationObserver(records => {
     if (records.some(record=>record.target===document.body ||
-        record.target.closest?.('.left-box,.answer-card,.main-container,.point'))) wake();
+        record.target.closest?.('.left-box,.answer-card,.main-container,.point,.mastery-box-custom-popover,.item-box'))) wake();
   });
   observer.observe(document.body,{childList:true,subtree:true,attributes:true,characterData:true,
     attributeFilter:['data-msa-graded','data-msa-restricted','hidden','class','style']});
-  setInterval(tick,1000);
+  document.addEventListener('visibilitychange',wake);
+  document.addEventListener('resume',wake);
+  window.addEventListener('pageshow',wake);
+  window.addEventListener('popstate',wake);
   wake();
 }
 mount();
