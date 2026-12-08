@@ -10,7 +10,11 @@ module.exports = async ({root,profile,open,popup,evaluate,wait,value,send,log}) 
   const points = fixtureCourse(undefined,2);
   const examBase = base+'/exam'+query;
   const originalExam = examBase+'&name='+points[0].id+'&knowledgeId='+points[0].id;
-  const login = 'https://login.zhihuishu.com/?origin=zhs&service='+encodeURIComponent(originalExam);
+  const loginFor = target => 'https://login.zhihuishu.com/?origin=zhs&service='+encodeURIComponent(target);
+  const login = loginFor(originalExam);
+  const alternateLogin = loginFor(originalExam.replace(course,'another-login-fixture'));
+  const sso = 'https://cloudapi.polymas.com/oauth/login/ssoLogin?redirect='+encodeURIComponent(originalExam);
+  const passport = 'https://passport.zhihuishu.com/login?service='+encodeURIComponent(sso);
   const callback = originalExam+'&fixtureLogin=verified';
   const coursePage = `<!doctype html><meta charset="utf-8"><main class="main-container"></main><script>
 const points=${JSON.stringify(points)};
@@ -70,6 +74,7 @@ if (params.get('fixtureLogin')==='verified') {
 if (location.pathname==='/study/mastery') heatmap();
 else detail(points.find(point=>point.id===params.get('knowledgeId')));
 </script>`;
+  const passportPage = '<!doctype html><meta charset="utf-8"><title>统一登录</title><h1>登录处理中</h1>';
   const loginPage = `<!doctype html><meta charset="utf-8"><title>登录中心</title>
 <div id="login_center_app"><div class="login-center login-form">
   <form><label>账号<input type="text" name="mobile"></label><label>密码<input type="password"></label></form>
@@ -92,7 +97,8 @@ document.querySelector('#fixture-verify').onclick=()=>location.assign(${JSON.str
   const intercept = async () => {
     const tab = await open('about:blank');
     tab.on('Fetch.requestPaused',async ({requestId,request})=>{
-      const html = request.url===login ? loginPage : [home,callback].includes(request.url) ? coursePage : null;
+      const html = [login,alternateLogin].includes(request.url) ? loginPage :
+        request.url===passport ? passportPage : [home,callback].includes(request.url) ? coursePage : null;
       if (!html || request.method!=='GET') return tab.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
       await tab.send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[
         {name:'Content-Type',value:'text/html; charset=utf-8'},
@@ -142,8 +148,29 @@ document.querySelector('#fixture-verify').onclick=()=>location.assign(${JSON.str
     return row.ready && row;
   });
   assert.equal(other.occupied,true);
+  await competing.send('Page.navigate',{url:login});
+  await wait(()=>evaluate(competing,'typeof loginClicks==="number"'));
+  assert.notEqual((await value('auto-ui',{tabId:otherId})).owned,true);
+  assert.ok((await send('auto-login-submit',{tabId:otherId,agreed:true})).error);
+  assert.equal(await evaluate(competing,'loginClicks'),0);
   await competing.close();
 
+  await tab.send('Page.navigate',{url:alternateLogin});
+  await wait(()=>evaluate(tab,'typeof loginClicks==="number"'));
+  assert.notEqual((await status()).login?.canSubmit,true);
+  assert.ok((await send('auto-login-submit',{tabId,agreed:true})).error);
+  assert.equal(await evaluate(tab,'loginClicks'),0);
+  assert.deepEqual((await saved()).active,waiting.active);
+  await tab.send('Page.navigate',{url:passport});
+  await wait(()=>evaluate(tab,'document.title==="统一登录"'));
+  const onPassport = await wait(async()=>{
+    const row = await status();
+    return row.login && row;
+  });
+  assert.equal(onPassport.owned,true);
+  assert.equal(onPassport.login.canSubmit,false);
+  assert.deepEqual((await saved()).active,waiting.active);
+  await tab.send('Page.navigate',{url:login});
   await wait(()=>evaluate(tab,'typeof loginClicks==="number"'));
   assert.match((await send('auto-login-submit',{tabId})).error,/协议|授权/);
   assert.equal(await evaluate(tab,'loginClicks'),0);
@@ -151,6 +178,7 @@ document.querySelector('#fixture-verify').onclick=()=>location.assign(${JSON.str
   assert.equal(await evaluate(tab,'loginClicks'),1);
   assert.equal(await evaluate(tab,'document.querySelector(".privacy-checkbox input").checked'),true);
   assert.equal(await evaluate(tab,'!document.querySelector("#use-captcha-container").hidden'),true);
+  await wait(async()=> (await status()).login?.challenge===true);
   assert.ok((await send('auto-login-submit',{tabId,agreed:true})).error);
   assert.equal(await evaluate(tab,'loginClicks'),1);
   const atChallenge = await saved();
@@ -176,7 +204,28 @@ document.querySelector('#fixture-verify').onclick=()=>location.assign(${JSON.str
   const resumed = trace.findIndex(row=>row.event==='callback');
   assert.equal(trace[resumed+1]?.event,'heatmap');
 
-  log('msa_login_recovery_pass',{checkpointPreserved:true,challengeWait:true,competingTabExcluded:true,
-    heatmapRestored:true,mastered:2,duplicateSubmissions:0});
+  await evaluate(tab,'sessionStorage.removeItem("scores"); true');
+  await tab.send('Page.reload');
+  await wait(async()=> (await status()).ready);
+  await value('auto-batch-start',props);
+  await tab.send('Page.navigate',{url:login});
+  const pendingStop = await wait(async()=>{
+    const run = await saved();
+    return run.state==='login' && run;
+  });
+  const stopped = await value('auto-stop',{tabId});
+  assert.equal(stopped.state,'stopped');
+  assert.deepEqual((await saved()).done,pendingStop.done);
+  assert.notEqual((await status()).owned,true);
+  await evaluate(tab,`document.querySelector('.privacy-checkbox input').click();
+    document.querySelector('.btn-block__grandient_login').click();
+    document.querySelector('#fixture-verify').click(); true`);
+  await wait(()=>evaluate(tab,'location.pathname==="/exam" && document.querySelector(".exam-item")!==null'));
+  assert.equal((await saved()).state,'stopped');
+  assert.deepEqual((await saved()).batch,pendingStop.batch);
+  assert.deepEqual((await saved()).done,pendingStop.done);
+
+  log('msa_login_recovery_pass',{checkpointPreserved:true,challengeWait:true,competingTabExcluded:true,alternateTargetRefused:true,ssoLeasePreserved:true,
+    heatmapRestored:true,stopCancelsRecovery:true,mastered:2,duplicateSubmissions:0});
   return 1;
 };

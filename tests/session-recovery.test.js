@@ -36,6 +36,7 @@ test('login navigation is associated only with an unambiguous trusted course URL
 
 test('recovery destination is the saved heatmap of the same course', () => {
   assert.equal(Auth.savedHome(home,course),home);
+  assert.equal(Auth.savedHome(home+'&ticket=fixture-artifact&darkMode=1#preview',course),home);
   assert.equal(Auth.savedHome(home,'other-course'),null);
   assert.equal(Auth.savedHome(origin+'/exam'+query,course),null);
   assert.equal(Auth.savedHome(origin+'/study/mastery',course),null);
