@@ -35,7 +35,8 @@ function loginRoute(href) {
 
 function savedHome(href, course) {
   const url = urlFrom(href);
-  return course && url?.pathname === '/study/mastery' && Study.courseId(url.href) === course ? url.href : null;
+  if (!course || url?.pathname!=='/study/mastery' || Study.courseId(url.href)!==course) return null;
+  return url.origin+'/study/mastery?'+new URLSearchParams({recruitAndCourseId:course});
 }
 
 const api = {loginRoute,savedHome};
