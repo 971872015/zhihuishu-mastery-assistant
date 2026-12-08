@@ -28,6 +28,15 @@ test('question and answer fingerprints survive Unicode normalization and orderin
   assert.equal(await Community.materialize(item,{...revised,options:[{text:'3'},{text:'7'}]}),null);
 });
 
+test('malformed cached fingerprints fall through without blocking answer matching', async () => {
+  const {item} = await fixture();
+  for (const damaged of [
+    {...item,options:null},
+    {...item,options:[item.options[0],item.options[0]]},
+    {...item,answer:'0'.repeat(64)},
+  ]) assert.equal(await Community.materialize(damaged,question),null);
+});
+
 test('sync uses private GET requests, keeps unchanged shards, and removes withdrawn shards', async ()=>{
   const {id,item,name,shard,catalog} = await fixture();
   const urls = [];

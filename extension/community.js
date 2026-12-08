@@ -9,7 +9,6 @@
   const shardLimit = 256 * 1024;
   const totalLimit = 4 * 1024 * 1024;
   const contributionLimit = 1000;
-  const keyTokens = /"(?:\\.|[^"\\])*"(?:\s*(:))?/gs;
   const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
     byte => byte.toString(16).padStart(2, '0')).join('');
   const hash = value => digest(encoder.encode(value));
@@ -37,8 +36,17 @@
     return {question: id, options, answer: await answerId(id, options)};
   }
 
+  async function validEntry(entry) {
+    return exact(entry,['question','options','answer']) && typeof entry.question === 'string' &&
+      hex.test(entry.question) && Array.isArray(entry.options) && entry.options.length >= 1 &&
+      entry.options.length <= 8 && entry.options.every((option,index)=>typeof option === 'string' &&
+        hex.test(option) && (index === 0 || option > entry.options[index-1])) &&
+      typeof entry.answer === 'string' && hex.test(entry.answer) &&
+      await answerId(entry.question,entry.options) === entry.answer;
+  }
+
   async function materialize(entry, question) {
-    if (!entry) return null;
+    if (!await validEntry(entry)) return null;
     const options = await Promise.all(question.options.map(async ({text}) => [await optionId(entry.question, text), text]));
     const text = new Map(options);
     return C.valid(question, entry.options.map(id => text.get(id)));
@@ -75,10 +83,7 @@
   function json(bytes) {
     try {
       const source = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
-      const data = JSON.parse(source);
-      const count = value => [...value.matchAll(keyTokens)].filter(match=>match[1]).length;
-      if (count(source) !== count(JSON.stringify(data))) throw Error('duplicate keys');
-      return data;
+      return C.parseUniqueJSON(source);
     }
     catch { throw Error('社区库包含无效的 UTF-8 JSON'); }
   }
@@ -91,12 +96,7 @@
     }
     let last = '';
     for (const entry of data.entries) {
-      const valid = exact(entry,['question','options','answer']) && typeof entry.question === 'string' &&
-        hex.test(entry.question) && entry.question.startsWith(shard) && entry.question > last &&
-        Array.isArray(entry.options) && entry.options.length >= 1 && entry.options.length <= 8 &&
-        entry.options.every((option,index)=>typeof option === 'string' && hex.test(option) &&
-          (index === 0 || option > entry.options[index-1])) && typeof entry.answer === 'string' && hex.test(entry.answer);
-      if (!valid || await answerId(entry.question,entry.options) !== entry.answer) {
+      if (!await validEntry(entry) || !entry.question.startsWith(shard) || entry.question <= last) {
         throw Error('社区库含无效、重复或冲突答案：' + shard);
       }
       last = entry.question;

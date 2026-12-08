@@ -213,6 +213,32 @@ module.exports = async (args) => {
     assert.equal(requests.length,beforeOfflineRun);
     log('legacy_exchange_import',{usedPreviouslyExportedCourseId:true,mastered:1,duplicateSubmissions:0});
   }}});
+
+  offline = false;
+  files = snapshot(3,[entry(conflicting),entry(extra)]);
+  const correctionStart = requests.length;
+  const corrected = await useSource();
+  assert.equal(corrected.version,3);
+  assert.equal(corrected.count,2);
+  const previousCatalog = JSON.parse(good['catalog.json']);
+  const correctedCatalog = JSON.parse(files['catalog.json']);
+  const changed = Object.keys(correctedCatalog.shards).filter(id=>previousCatalog.shards[id]!==correctedCatalog.shards[id]);
+  assert.deepEqual(requests.slice(correctionStart).map(({url})=>url).sort(),
+    [remote+'catalog.json',...changed.map(id=>remote+'shards/'+id+'.json')].sort());
+  const cached = await evaluate(popup,`chrome.storage.local.get('community-cache-v1').then(data=>
+    Object.values(data['community-cache-v1'].shards).flatMap(shard=>shard.entries))`);
+  assert.deepEqual(cached.sort((a,b)=>a.question.localeCompare(b.question)),
+    [entry(conflicting),entry(extra)].sort((a,b)=>a.question.localeCompare(b.question)));
+  await exercise({...args,community:{points:[conflicting,extra],courseId:'msa-community-corrected',exercise:async ({props,tab})=>{
+    await tab.activate();
+    await value('auto-batch-start',props);
+    const completed = await complete(props);
+    assert.equal(completed.batch.communityHits,2);
+    assert.equal(Object.keys(completed.done).length,2);
+    assert.ok(Object.values(completed.done).every(row=>row.mastery===100));
+    assert.deepEqual((await attempts(tab)).map(row=>row.correct),[1,1]);
+    log('community_corrected',{version:3,changedShards:changed.length,withdrawn:1,mastered:2});
+  }}});
   for (const request of requests) {
     assert.equal(request.method,'GET');
     assert.equal(request.postData,undefined);
@@ -220,7 +246,7 @@ module.exports = async (args) => {
     assert.ok(!Object.keys(request.headers).some(header=>['cookie','authorization'].includes(header.toLowerCase())));
     assert.ok(!request.url.includes(partialId));
   }
-  return 4;
+  return 5;
 };
 
 function pointHash(name) {
