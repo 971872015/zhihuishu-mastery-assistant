@@ -1,9 +1,9 @@
 /* Course-wide question exchange for the authorized conversation-AI workflow. */
 'use strict';
 const MSAChatBatch = (() => {
-  const C = globalThis.MSA;
-  const Bank = globalThis.MSABank;
-  const Community = globalThis.MSACommunity;
+  const C = typeof module === 'undefined' ? globalThis.MSA : require('./core');
+  const Bank = typeof module === 'undefined' ? globalThis.MSABank : require('./bank');
+  const Community = typeof module === 'undefined' ? globalThis.MSACommunity : require('./community');
   const encoder = new TextEncoder();
   const inputLimit = 8 * 1024 * 1024;
 
@@ -13,8 +13,8 @@ const MSAChatBatch = (() => {
     }
     const source = raw.trim();
     const fenced = source.match(/^```(?:json)?[^\S\r\n]*\r?\n([\s\S]*?)\r?\n```$/i);
-    try { return JSON.parse(fenced ? fenced[1].trim() : source); }
-    catch { throw Error('答案必须是一份有效 JSON，可直接粘贴 JSON 或单个 JSON 代码块'); }
+    try { return C.parseUniqueJSON(fenced ? fenced[1].trim() : source); }
+    catch { throw Error('答案必须是一份无重复字段的有效 JSON，可直接粘贴 JSON 或单个 JSON 代码块'); }
   }
 
   function create() {
@@ -34,7 +34,9 @@ const MSAChatBatch = (() => {
     const memo = new Map();
     async function saved(id, question) {
       if (certified[id] === null) return null;
-      const local = await Community.materialize(certified[id],question) || C.valid(question,legacy[C.key(question)]?.answers);
+      const entry = certified[id];
+      const verified = entry?.question === id ? await Community.materialize(entry,question) : null;
+      const local = verified || C.valid(question,legacy[C.key(question)]?.answers);
       const remote = await Community.materialize(community.get(id),question);
       if (local && remote && !Bank.sameAnswers(local,remote)) return null;
       return remote ? {answers:remote,source:'community'} : local && {answers:local,source:'bank'};
@@ -71,13 +73,26 @@ const MSAChatBatch = (() => {
     return {...batch,missing,counts};
   }
 
+  function reconcileRemaining(batch) {
+    let canContinue = false;
+    const points = Object.fromEntries(Object.entries(batch.points).map(([id,point])=>{
+      const {issue,...resolved} = point;
+      if (!issue || issue.questionIds.some(qid=>batch.missing[id]?.includes(qid))) return [id,point];
+      canContinue = true;
+      return [id,resolved];
+    }));
+    return {...batch,points,...(canContinue ? {stage:'answer',exportPending:false} : {})};
+  }
+
   function exchange(batch) {
     const courseId = batch.id;
     const remaining = batch.stage === 'remaining';
     if (!remaining && batch.stage !== 'ready') throw Error('请先完成本轮扫描或答题');
     const points = [];
     for (const [id,point] of Object.entries(batch.points)) {
-      const questionIds = remaining ? point.issue?.questionIds : batch.missing?.[id];
+      const questionIds = remaining
+        ? point.issue?.questionIds.filter(qid=>!batch.missing || batch.missing[id]?.includes(qid))
+        : batch.missing?.[id];
       if (questionIds?.length) points.push({id,name:point.name,questionIds,...(point.issue ? {reason:point.issue.reason} : {})});
     }
     if (!points.length) throw Error('没有待解答题目，可以开始或继续');
@@ -100,6 +115,7 @@ const MSAChatBatch = (() => {
   }
 
   function importAnswers(batch, courseId, raw) {
+    if (!['ready','remaining'].includes(batch.stage)) throw Error('请先完成本轮扫描或答题');
     const data = parse(raw);
     const scope = data?.courseId === batch.id || (!batch.privateExchange && data?.courseId === courseId);
     if (data?.schema !== 2 || !scope || data.batchId !== batch.id || data.round !== batch.round ||
@@ -125,10 +141,7 @@ const MSAChatBatch = (() => {
       }
       answers[id] = pointAnswers;
     }
-    const points = Object.fromEntries(Object.entries(batch.points).map(([id,point])=>[
-      id, seen.has(id) ? {...point,issue:undefined} : point
-    ]));
-    return {...batch,stage:'answer',answers,points,exportPending:false};
+    return {...batch,stage:batch.stage === 'ready' ? 'answer' : 'remaining',answers,exportPending:false};
   }
 
   async function download(batch) {
@@ -142,5 +155,7 @@ const MSAChatBatch = (() => {
     if (!reply?.started) throw Error('下载页面未响应');
   }
 
-  return {create,catalog,sources,summarize,exchange,importAnswers,download};
+  return {create,catalog,sources,summarize,reconcileRemaining,exchange,importAnswers,download};
 })();
+
+if (typeof module !== 'undefined') module.exports = MSAChatBatch;

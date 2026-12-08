@@ -4,6 +4,17 @@
   const norm = x => String(x ?? '').normalize('NFKC').replace(/\s+/g,' ').trim();
   const lines = t => String(t??'').split(/\r?\n/).map(norm).filter(Boolean);
   const key = q => JSON.stringify([norm(q.stem),q.type,q.options.map(o=>norm(o.text)).sort()]);
+  const jsonKeyTokens = /"(?:\\.|[^"\\])*"(?:\s*(:))?/gs;
+  function parseUniqueJSON(source) {
+    const data = JSON.parse(source);
+    const keyCount = text => {
+      let count = 0;
+      for (const token of text.matchAll(jsonKeyTokens)) if (token[1]) count++;
+      return count;
+    };
+    if (keyCount(source) !== keyCount(JSON.stringify(data))) throw Error('JSON has duplicate object keys');
+    return data;
+  }
   function parse(text){
     const out=[]; let q=null, type='unknown', opt=null, reading=null;
     const finish=()=>{if(q && q.stem && q.options.length>=2 && new Set(q.options.map(o=>o.key)).size===q.options.length && new Set(q.options.map(o=>norm(o.text))).size===q.options.length && q.options.every(o=>o.text)) {q.explanation=norm(q.explanation);out.push(q);} q=null; opt=null; reading=null;};
@@ -15,7 +26,7 @@
       if (/^(答题卡|客观题|上一题|下一题|提交|重新答题|已作答|未作答|答对|答错|返回|关闭|完成)$/.test(l)){finish();continue;}
       const a=l.match(/^(?:参考答案|正确答案)\s*(?:[:：]\s*(.*))?$/); if(a){q.reference=a[1]||'';opt=null;reading='reference';continue;}
       const e=l.match(/^(?:答案解析|题目解析)\s*(?:[:：]\s*(.*))?$/); if(e){q.explanation=e[1]||'';opt=null;reading='explanation';continue;}
-      if(/回答(正确|错误)|答对了|答错了/.test(l)){opt=null;continue;}
+      if(/^(?:回答(?:正确|错误)|答对了|答错了)[!。！]?$/.test(l)){opt=null;continue;}
       if(reading==='reference'){if(!q.reference)q.reference=l;continue;}
       if(reading==='explanation'){q.explanation+=' '+l;continue;}
       const o=l.match(/^([A-H])[.．、]\s*(.*)$/);
@@ -27,7 +38,8 @@
     finish();return out;
   }
   function valid(q,answers){
-    if(!Array.isArray(answers)||!answers.length||!['single','multi','judge'].includes(q.type))return null;
+    if(!Array.isArray(answers)||!answers.length||answers.some(answer=>typeof answer!=='string')||
+       !['single','multi','judge'].includes(q.type))return null;
     const a=answers.map(norm);if(new Set(a).size!==a.length || (q.type!=='multi'&&a.length!==1))return null;
     if(a.some(x=>!q.options.some(o=>norm(o.text)===x)))return null;
     return a;
@@ -46,5 +58,5 @@
     if(/答题卡/.test(text)&&/测试题目/.test(text))return 'exam';
     if(/掌握度热力图/.test(text))return 'mastery';return 'unknown';
   }
-  const api={norm,lines,key,parse,valid,fromReference,state};if(typeof module!=='undefined')module.exports=api;else root.MSA=api;
+  const api={norm,lines,key,parse,parseUniqueJSON,valid,fromReference,state};if(typeof module!=='undefined')module.exports=api;else root.MSA=api;
 })(globalThis);
