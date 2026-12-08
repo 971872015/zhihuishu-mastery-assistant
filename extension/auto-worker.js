@@ -17,6 +17,10 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
   const pending = run => Object.keys(run.recovery || {}).filter(id=>!run.recovery[id].resolvedAt);
   function runView(run) {
     const {batch,recovery,previousResults,legacyCheckpoints,loginWait,...view} = run;
+    if (view.active?.preLoginScan) {
+      const {preLoginScan,...active} = view.active;
+      view.active = active;
+    }
     const pendingPoints = pending(run);
     const canContribute = !run.active && Object.values(run.done).some(row=>row.contributionIds?.length);
     if (!batch) return {...view,pendingPoints,canContribute};
@@ -136,7 +140,8 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     const run = await courseRun(ctx);
     if (!['running','waiting'].includes(run.state) || !Auth.savedHome(run.home,ctx.course)) return null;
     if ((await authMessage(ctx.tabId,'auth-probe'))?.course!==ctx.course) return null;
-    const next = {...run,state:'login',revision:run.revision+1,loginWait:{previousState:run.state},note:'登录已失效，正在保留断点'};
+    const next = {...run,state:'login',revision:run.revision+1,
+      loginWait:{previousState:run.state,previousNote:run.note},note:'登录已失效，正在保留断点'};
     await write(local,ctx.key,next);
     return null;
   }
@@ -146,7 +151,17 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     if (run.state!=='login' || !home || !['running','waiting'].includes(loginWait?.previousState)) return null;
     if (ready && (view?.phase==='mastery' || (view?.phase==='result' && run.active?.intent &&
         run.active.id===view.point && (!run.active.knowledge || run.active.knowledge===view.knowledge)))) {
-      const next = {...checkpoint,state:loginWait.previousState,revision:run.revision+1,note:'已恢复登录前的断点'};
+      let {active} = checkpoint;
+      if (active) {
+        const {reconcileSince,...saved} = active;
+        active = saved;
+        if (!active.intent && !active.returning && !active.preLoginScan && Object.keys(active.scanned || {}).length) {
+          const {scanned,answers,verified,total} = active;
+          active.preLoginScan = {scanned,answers,verified,total};
+        }
+      }
+      const next = {...checkpoint,active,state:loginWait.previousState,revision:run.revision+1,
+        note:loginWait.previousNote || '已恢复登录前的断点'};
       await write(local,ctx.key,next);
       return {resumed:true};
     }
@@ -460,7 +475,8 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
       if (!changed) return runView(run);
       next = {...run,active:{...current,scanned,total,knowledge:msg.view.knowledge}};
     } else if (action === 'auto-batch-prepare' && phase === 'exam' && batch && !active.intent && coverage(active)) {
-      const group = {...active,name:active.name || C.norm(msg.view.name) || point};
+      const {preLoginScan,...freshGroup} = active;
+      const group = {...freshGroup,name:active.name || C.norm(msg.view.name) || point};
       const {batch:collected,entries} = await Chat.catalog(batch,group);
       if (batch.stage==='scan') {
         next = {...run,batch:collected,active:{...group,returning:true}};

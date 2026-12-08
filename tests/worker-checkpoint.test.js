@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const C = require('../extension/core');
 const Study = require('../extension/study');
 const Bank = require('../extension/bank');
+const Auth = require('../extension/auth-recovery');
 
 const source = readFileSync(join(__dirname,'../extension/auto-worker.js'),'utf8');
 const createWorker = vm.runInNewContext(source+'\ncreateAutoWorker',{MSAChatBatch:{},crypto});
@@ -29,13 +30,17 @@ function setup() {
   const writes = [];
   const popup = 'chrome-extension://test/popup.html';
   const chrome = {runtime:{getURL:()=>popup},tabs:{get:async()=>({id:tabId,url:href}),sendMessage:async()=>null}};
-  const dispatch = createWorker({chrome,C,Study,Bank,local,session,read:async(area,key)=>area.get(key),
+  const dispatch = createWorker({chrome,C,Study,Auth,Bank,local,session,read:async(area,key)=>area.get(key),
     write:async(area,key,value)=>{writes.push(key);area.set(key,value);}});
   const run = () => local.get(key);
-  const content = (kind,fields)=>dispatch({kind:'auto-'+kind,href,view,revision:initial.revision,...fields},
-    {url:href,tab:{id:tabId,url:href},frameId:0});
+  const setRun = value=>local.set(key,value);
+  const content = (kind,fields)=>{
+    const message = {kind:'auto-'+kind,href,view,revision:initial.revision,...fields};
+    const url = message.href;
+    return dispatch(message,{url,tab:{id:tabId,url},frameId:0});
+  };
   const control = kind=>dispatch({kind:'auto-'+kind,tabId},{url:popup});
-  return {active,question,questionKey,writes,run,content,control};
+  return {active,question,questionKey,writes,run,setRun,content,control,course};
 }
 
 test('pausing while an unclicked submission is pending preserves answers and clears only its exact intent', async () => {
@@ -61,4 +66,20 @@ test('rescanning an unchanged page and rechecking its answers do not rewrite the
   assert.strictEqual(run().active,active);
   assert.equal(await content('scan',{total:1,scanSession:active.scanSession,
     rows:[{index:1,question:{...question,stem:'What is 1 + 2?'}}]}),null);
+});
+
+test('a login interruption before submission retains the partial scan while rechecking the current group', async () => {
+  const {active,question,questionKey,run,setRun,content,course} = setup();
+  const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+course;
+  setRun({...run(),state:'login',home,loginWait:{previousState:'running'},active:{...active,total:2}});
+  assert.equal((await content('login-resume',{href:home,ready:true,view:{course,phase:'mastery',allowed:true}}))?.resumed,true);
+  const replacement = {...question,stem:'A newly loaded question'};
+  const scanned = await content('scan',{revision:run().revision,scanSession:'fresh-browser-page',total:2,
+    rows:[{index:1,question:replacement}]});
+  assert.equal(scanned.active.scanned[1].key,C.key(replacement));
+  assert.equal(scanned.active.preLoginScan,undefined);
+  assert.equal(run().active.preLoginScan.scanned[1].key,questionKey);
+  assert.strictEqual(run().active.preLoginScan.answers,active.answers);
+  assert.strictEqual(run().active.preLoginScan.verified,active.verified);
+  assert.equal(await content('intent',{revision:run().revision}),null);
 });
