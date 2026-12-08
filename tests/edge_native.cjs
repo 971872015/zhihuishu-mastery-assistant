@@ -364,12 +364,19 @@ async function testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,roo
   const opened=await read('msaOpened');
   assert.equal(new Set(opened).size,eligible);
   assert.ok(!opened.includes(points.at(-1).id));
-  assert.equal(new Set(await read('msaBack')).size,eligible);
+  const nativeReturns = new Set(await read('msaBack'));
+  const withoutNativeReturn = [...new Set(opened)].filter(id=>!nativeReturns.has(id));
+  if (withoutNativeReturn.length) {
+    // The manual navigation after Stop can replace a paced native return for the saved point.
+    assert.deepEqual(withoutNativeReturn,[stopped.active?.name?.replace(/^知识点 /,'')]);
+    assert.equal(stopped.active?.returning,true);
+  }
   assert.equal(await evaluate(tab,'Number(sessionStorage.msaSelections || 0)'),0);
   assert.deepEqual(await read('msaAttempts'),[]);
   assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
   log('msa006_batch_scanned',{coursePoints:points.length,scanned:eligible,already100:1,uniqueQuestions:eligible,
-    checkpoint:stopped.batch.scanned,background:true,popupClosed:true,submissions:0,automaticDownload:'questions.json'});
+    checkpoint:stopped.batch.scanned,nativeReturns:nativeReturns.size,manualStopReturn:withoutNativeReturn.length===1,
+    background:true,popupClosed:true,submissions:0,automaticDownload:'questions.json'});
 
   const grading=new Map(points.map(({question,answers})=>[C.key(question),answers]));
   const build=(data,firstPass=false)=>({schema:2,courseId:data.courseId,batchId:data.batchId,round:data.round,
