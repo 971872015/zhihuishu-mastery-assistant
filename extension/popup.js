@@ -126,11 +126,11 @@ async function importAnswers() {
   const file = exchange('file').files[0];
   if (file?.size>8*1024*1024) throw Error('答案 JSON 最大 8 MiB');
   const raw = exchange('raw').value.trim() || (file ? await file.text() : '');
-  await call('auto-import',{...consent(),raw});
+  const run = await call('auto-import',{...consent(),raw});
   exchange('file').value = '';
   exchange('raw').value = '';
   $('paste').open = false;
-  message('答案已校验，后台练习已恢复');
+  message(run.state === 'waiting' ? '答案已保存，可继续导入本轮剩余答案' : '答案已校验，后台练习已恢复');
 }
 exchange('raw').oninput = () => {
   if (exchange('raw').value.trim()) exchange('file').value = '';

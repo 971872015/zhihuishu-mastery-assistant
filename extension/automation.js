@@ -44,7 +44,7 @@ function questions(surface, batch = false) {
     if (inputs.length !== options.length || new Set(options.map(option=>option.input)).size !== inputs.length) {
       throw Error('题目存在多余或重复的选项控件');
     }
-    return {question, key:C.key(question), options};
+    return {question, key:C.key(question), options, field};
   });
   if (!batch && new Set(result.map(row=>row.key)).size !== fields.length) throw Error('同组存在不可区分的重复题');
   return {rows:result,total,paged:fields.length!==total};
@@ -58,7 +58,8 @@ function validMasteryCards({list,total}) {
 
 function reached(surface, target) {
   const {course,phase,point} = surface.view;
-  if (course !== target.course || phase !== target.phase || point !== target.point) return false;
+  if (course !== target.course || phase !== target.phase || point !== target.point ||
+      (target.knowledge && surface.view.knowledge !== target.knowledge)) return false;
   // A question panel or its answer card can update before the rest of the view.
   try {
     if (phase === 'exam') {
@@ -86,20 +87,22 @@ async function call(kind, view, fields = {}) {
 
 function mount() {
   let scanSession;
-  let examPoint;
+  let examScope;
+  let verifiedText = new Map();
   let busy = false;
   let queued = false;
   let nextPoll = 0;
   let navigation;
   let resultWait;
   let masteryLoadingSince;
+  let examLoadingSince;
   let missingMasterySince;
   let scopeMissingSince;
   let scopeReported = false;
   const current = surface => {
     const now = inspect();
     return now?.root === surface.root && now.view.allowed && now.view.course === surface.view.course &&
-      now.view.phase === surface.view.phase && now.view.point === surface.view.point;
+      now.view.phase === surface.view.phase && now.view.point === surface.view.point && now.view.knowledge === surface.view.knowledge;
   };
   async function can(surface, run) {
     return current(surface) && await call('can', surface.view, {revision:run.revision}) && current(surface);
@@ -178,6 +181,7 @@ function mount() {
     const {root,view} = surface;
     let active = run.active;
     if (active?.id !== view.point) throw Error('当前答题页与持久化知识点不一致');
+    if (active.knowledge && active.knowledge!==view.knowledge) throw Error('答题页知识点标识与断点不一致');
     if (active.returning) {
       await returnToMastery(surface,run);
       return;
@@ -185,9 +189,18 @@ function mount() {
     if (active.intent) {
       return recoverResult(surface,run);
     }
-    if (C.state(root.innerText) === 'incomplete') throw Error('页面提示未答完，已暂停');
+    if (Native.incomplete(root)) throw Error('页面提示未答完，已暂停');
     const readPage = () => questions(surface,Boolean(run.batch));
-    const {rows,total,paged} = readPage();
+    let pageState;
+    try {
+      pageState = readPage();
+    } catch (error) {
+      examLoadingSince ??= Date.now();
+      if (Date.now()-examLoadingSince < 8000) return;
+      throw error;
+    }
+    examLoadingSince = undefined;
+    const {rows,total,paged} = pageState;
     const keys = rows.map(row=>row.key);
     const page = rows[0].question.index;
     const matchesPage = candidate => candidate.total === total && candidate.rows.length === keys.length &&
@@ -198,7 +211,8 @@ function mount() {
     const turn = (direction, stillExpected = samePage) => {
       const index = page + direction;
       return navigate(Native.button(root,direction < 0 ? 'prev' : 'next'),surface,run,{
-        phase:'exam',point:view.point,total,batch:Boolean(run.batch),question:{index,fromKey:keys[0],key:active.scanned[index]?.key},
+        phase:'exam',point:view.point,knowledge:view.knowledge,total,batch:Boolean(run.batch),
+        question:{index,fromKey:keys[0],key:active.scanned[index]?.key},
         note:'第 '+page+' 题 → 第 '+index+' 题'
       },stillExpected);
     };
@@ -266,6 +280,9 @@ function mount() {
       }
     }
     if (!await settle(surface,selected)) return selectionFailed(page);
+    const confirmed = currentPage();
+    if (!confirmed) return selectionFailed(page);
+    for (const {question,field} of confirmed.rows) verifiedText.set(question.index,Native.questionText(field));
     const updated = await send('verify',{rows:rows.map(({question,key})=>[question.index,key]),total});
     if (!updated) throw Error('题号或已校验选项与断点不一致');
     const verification = updated.active.verified;
@@ -273,7 +290,7 @@ function mount() {
       await turn(1,selected);
       return;
     }
-    const completeCard = ()=>Native.completeCard(root,active);
+    const completeCard = ()=>Native.completeCard(root,active,verifiedText);
     if (!await settle(surface,completeCard)) return selectionFailed(page);
     const submit = Native.button(root,'submit');
     if (!submit) throw Error('无法唯一识别提交按钮');
@@ -282,7 +299,7 @@ function mount() {
     const ready = () => completeCard() && selected();
     if (!ready() || !actionable(submit) || !await can(surface,run)) return;
     const intent = await send('intent');
-    if (intent && !await navigate(submit,surface,run,{phase:'result',point:view.point,total,note:'等待提交结果'},ready)) {
+    if (intent && !await navigate(submit,surface,run,{phase:'result',point:view.point,knowledge:view.knowledge,total,note:'等待提交结果'},ready)) {
       await send('cancel-intent',{intent});
     }
   }
@@ -347,10 +364,14 @@ function mount() {
     }
     scopeMissingSince = undefined;
     scopeReported = false;
-    if (surface.view.phase === 'exam' && surface.view.point!==examPoint) {
-      examPoint = surface.view.point;
+    const {course,phase,point,knowledge} = surface.view;
+    const scope = phase === 'exam' ? JSON.stringify([course,point,knowledge]) : null;
+    if (scope && scope!==examScope) {
       scanSession = crypto.randomUUID();
-    } else if (['mastery','result'].includes(surface.view.phase)) examPoint = null;
+      verifiedText = new Map();
+      examLoadingSince = undefined;
+    }
+    if (scope || phase === 'mastery' || phase === 'result') examScope = scope;
     busy = true;
     let run;
     try {

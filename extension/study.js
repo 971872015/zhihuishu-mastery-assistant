@@ -13,7 +13,17 @@ function courseId(href) {
   }
 }
 
-const api = {courseId};
+const resultPath = /^\/pointOfMastery\/(?:[\w-]{1,128}\/){4}[\w-]{1,128}\/?$/;
+function knowledgeId(href) {
+  if (!courseId(href)) return null;
+  const url = new URL(href);
+  if (resultPath.test(url.pathname)) return url.pathname.split('/')[4];
+  if (url.pathname !== '/exam') return null;
+  const ids = url.searchParams.getAll('knowledgeId');
+  return ids.length === 1 && /^[\w-]{1,128}$/.test(ids[0]) ? ids[0] : null;
+}
+
+const api = {courseId,knowledgeId,resultPath};
 if (typeof module !== 'undefined') module.exports = api;
 else root.MSAStudy = api;
 })(globalThis);

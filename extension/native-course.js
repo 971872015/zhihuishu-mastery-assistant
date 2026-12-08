@@ -2,6 +2,7 @@
 (() => {
 'use strict';
 const C = globalThis.MSA;
+const Study = globalThis.MSAStudy;
 const idFor = name => {
   const text = C.norm(name);
   if (!text || text.length > 300) return null;
@@ -10,8 +11,6 @@ const idFor = name => {
   return 'native-'+hash.toString(16);
 };
 const totalFrom = text => Number(C.norm(text).match(/(\d+)\s*知识点总数/)?.[1]);
-const resultRoute = /^\/pointOfMastery\/(?:[\w-]{1,128}\/){4}[\w-]{1,128}\/?$/;
-const nativeId = /^[\w-]{1,128}$/;
 const rendered = element => Boolean(element?.isConnected && element.getClientRects().length &&
   !element.closest('[hidden],[inert],[aria-hidden="true"]') && getComputedStyle(element).visibility==='visible');
 function shown(element) {
@@ -39,15 +38,15 @@ function inspect(course) {
     const loading = !text.includes('掌握度热力图') || !root.querySelector('li.item-box .item-box-name');
     return {root,native:true,offline:false,view:{course,phase:'mastery',point:null,allowed:!blocked,blocked,loading}};
   }
-  const onResult = resultRoute.test(path);
+  const onResult = Study.resultPath.test(path);
   if (path !== '/exam' && !onResult) return null;
   const params = new URL(location.href).searchParams;
   const nameParam = onResult ? 'nodeName' : 'name';
   const names = params.getAll(nameParam);
   const name = C.norm(names[0]);
   const point = idFor(name);
-  const knowledge = onResult ? path.split('/')[4] : params.get('knowledgeId');
-  if (names.length!==1 || !point || !nativeId.test(knowledge || '')) return null;
+  const knowledge = Study.knowledgeId(location.href);
+  if (names.length!==1 || !point || !knowledge) return null;
   if (onResult) {
     const panel = resultPanel(root);
     const title = C.norm(panel?.querySelector('.backup-title')?.innerText);
@@ -56,10 +55,10 @@ function inspect(course) {
       phase:panel && title===name ? 'result' : 'pending-result',allowed:!blocked && !mismatch,
       blocked:blocked || (mismatch ? '结果页知识点与课程导航记录不一致' : null)}};
   }
-  const state = C.state(text);
-  const resultHeading = C.lines(text).some(line=>/^(?:测试|练习|答题)结果$/.test(line));
-  const phase = state === 'result' || state === 'review' || resultHeading ? 'result' :
-    root.querySelector('.exam-item') && root.querySelector('.answer-card') ? 'exam' : 'pending-result';
+  const liveForm = root.querySelector('.exam-item') && root.querySelector('.answer-card');
+  const state = liveForm ? 'exam' : C.state(text);
+  const resultHeading = !liveForm && C.lines(text).some(line=>/^(?:测试|练习|答题)结果$/.test(line));
+  const phase = liveForm ? 'exam' : state==='result' || state==='review' || resultHeading ? 'result' : 'pending-result';
   return {root,native:true,offline:false,view:{course,phase,point,name,knowledge,allowed:!blocked,blocked}};
 }
 function cards(root) {
@@ -131,6 +130,10 @@ function button(root, name) {
     !node.matches('.disabled,:disabled,[aria-disabled="true"]') && C.norm(node.innerText)===labels[name]);
   return nodes.length===1?nodes[0]:null;
 }
+function incomplete(root) {
+  return [...root.querySelectorAll('[role=alert],[role=dialog],.el-message,.el-message-box')].some(element=>
+    shown(element) && C.state(element.innerText)==='incomplete');
+}
 function resultPanel(root) {
   const panels = [...root.querySelectorAll('.point')].filter(panel=>shown(panel) &&
     panel.querySelector(':scope > .backup > .backup-title') && panel.querySelector('.point-main .line1-count'));
@@ -170,11 +173,13 @@ function selected(input) {
   if (indicator && indicator.classList.contains('is-checked') !== checked) return null;
   return checked;
 }
-function completeCard(root, active) {
+// textContent is also available on questions hidden by the current page.
+const questionText = field => C.norm(field.textContent);
+function completeCard(root, active, verifiedText) {
   const fields=[...root.querySelectorAll('.left-box .exam-item')];
   return fields.length===active.total && fields.every((field,index)=>{
     const scanned=active.scanned[index+1];
-    if (!scanned) return false;
+    if (!scanned || verifiedText.get(index+1)!==questionText(field)) return false;
     const expected=active.answers[scanned.key]?.answers;
     const inputs = [...field.querySelectorAll('input[type=radio],input[type=checkbox]')];
     const options = inputs.map(input=>({text:optionText(input.closest('label'),scanned.question.type),state:selected(input)}));
@@ -212,5 +217,6 @@ function result(root) {
   return {correct:correct ?? (fraction ? Number(fraction[1]) : null),total:total ?? (fraction ? Number(fraction[2]) : null),
     mastery:mastery.length===1 && Number(mastery[0])<=100 ? Number(mastery[0]) : null};
 }
-globalThis.MSANativeCourse={inspect,restriction,cards,openControl,form,button,masteryBack,historyReturns,selected,completeCard,result};
+globalThis.MSANativeCourse={inspect,restriction,cards,openControl,form,button,incomplete,masteryBack,historyReturns,
+  selected,questionText,completeCard,result};
 })();

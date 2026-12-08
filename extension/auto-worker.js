@@ -16,7 +16,7 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
   const batchWaiting = batch => ['ready','remaining'].includes(batch?.stage);
   const pending = run => Object.keys(run.recovery || {}).filter(id=>!run.recovery[id].resolvedAt);
   function runView(run) {
-    const {batch,recovery,previousResults,...view} = run;
+    const {batch,recovery,previousResults,legacyCheckpoints,...view} = run;
     const pendingPoints = pending(run);
     const canContribute = !run.active && Object.values(run.done).some(row=>row.contributionIds?.length);
     if (!batch) return {...view,pendingPoints,canContribute};
@@ -31,7 +31,12 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
     if (!row) return fresh();
     if (!Object.hasOwn(row,'mode')) return row;
     const {mode,provider,apiTarget,apiCheckpoint,chatCheckpoint,...run} = row;
-    if (mode === 'api' && chatCheckpoint && !run.active?.intent) run.active = chatCheckpoint;
+    const swapToChat = mode==='api' && chatCheckpoint && !run.active?.intent;
+    const suspendedApi = apiCheckpoint || (swapToChat ? run.active : null);
+    if (suspendedApi || (chatCheckpoint && !swapToChat)) {
+      run.legacyCheckpoints = {api:suspendedApi || null,chat:swapToChat ? null : chatCheckpoint || null};
+    }
+    if (swapToChat) run.active = chatCheckpoint;
     if (!run.batch && (run.active || ['running','waiting'].includes(run.state))) run.batch = Chat.create();
     return run;
   }
@@ -109,14 +114,7 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
     if (batch.stage === 'ready') {
       return measured.counts.unknown ? measured : {...measured,stage:'answer',exportPending:false};
     }
-    let canContinue = false;
-    const points = {};
-    for (const [id,point] of Object.entries(batch.points)) {
-      const questionIds = point.issue?.questionIds.filter(qid=>measured.missing[id]?.includes(qid));
-      if (point.issue && !questionIds.length) canContinue = true;
-      points[id] = {...point,issue:questionIds?.length ? {...point.issue,questionIds} : undefined};
-    }
-    return {...measured,points,...(canContinue ? {stage:'answer',exportPending:false} : {})};
+    return Chat.reconcileRemaining(measured);
   }
   async function contributions(run) {
     const [verified,shared] = await Promise.all([read(local,verifiedKey),community()]);
@@ -185,7 +183,10 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
         return Chat.exchange(measured);
       }
       const imported = await Chat.summarize(Chat.importAnswers(batch,ctx.course,msg.raw),await lookup());
-      const next = {...run,batch:imported,state:'running',revision:run.revision+1,note:''};
+      const updated = imported.stage==='remaining' ? Chat.reconcileRemaining(imported) : imported;
+      const waiting = batchWaiting(updated);
+      const next = {...run,batch:updated,state:waiting?'waiting':'running',revision:run.revision+1,
+        note:waiting?'已保存本次导入的答案，等待本轮剩余答案':''};
       await write(local,ctx.key,next);
       await write(session,ctx.ownerKey,ctx.tabId);
       wake();
@@ -234,6 +235,7 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
     if (sender.frameId!==0 || msg.href!==tabUrl || Study.courseId(sender.url)!==Study.courseId(tabUrl)) return null;
     const ctx = context(tabUrl,sender.tab?.id);
     if (!ctx || (msg.kind !== 'auto-scope-lost' && !authorized(ctx,msg.view))) return null;
+    if (msg.view && msg.view.phase!=='mastery' && Study.knowledgeId(tabUrl)!==msg.view.knowledge) return null;
     const run = await courseRun(ctx);
     const action = msg.kind;
     const lease = await owner(ctx);
@@ -354,7 +356,8 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
       } else return runView(run);
     } else if (action === 'auto-scan' && phase === 'exam' && !active.intent) {
       const {rows,total} = msg;
-      if (!batch || !['scan','answer'].includes(batch.stage) || active.returning || !validId(msg.scanSession)) return null;
+      if (!batch || !['scan','answer'].includes(batch.stage) || active.returning || !validId(msg.scanSession) ||
+          (active.knowledge && active.knowledge!==msg.view.knowledge)) return null;
       const current = active.scanSession!==msg.scanSession ?
         {...active,total:null,scanned:{},verified:{},answers:{},batchReady:false,scanSession:msg.scanSession} : active;
       if (!Number.isInteger(total) || total < 1 || total > 50 || (current.total && current.total !== total) ||
@@ -366,7 +369,7 @@ function createAutoWorker({chrome, C, Study, Bank, Community, local, session, re
         if (!Number.isInteger(index) || index < 1 || index > total || (scanned[index] && scanned[index].key !== key)) return null;
         scanned[index] = {key,question:normalized};
       }
-      next = {...run,active:{...current,scanned,total}};
+      next = {...run,active:{...current,scanned,total,knowledge:msg.view.knowledge}};
     } else if (action === 'auto-batch-prepare' && phase === 'exam' && batch && !active.intent && coverage(active)) {
       const group = {...active,name:active.name || C.norm(msg.view.name) || point};
       const {batch:collected,entries} = await Chat.catalog(batch,group);

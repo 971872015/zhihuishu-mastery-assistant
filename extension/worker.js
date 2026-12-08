@@ -57,7 +57,7 @@ async function handle(message, sender) {
   throw Error('未知操作');
 }
 
-const reads = new Set(['auto-ui','auto-state','auto-can','auto-export','auto-contribute','community-status','community-sync']);
+const reads = new Set(['auto-ui','auto-state','auto-export','auto-contribute','community-status','community-sync']);
 chrome.runtime.onMessage.addListener((message,sender,reply) => {
   if (!message || typeof message.kind!=='string' || message.kind==='batch-download-file') return false;
   const run = ()=>handle(message,sender);
