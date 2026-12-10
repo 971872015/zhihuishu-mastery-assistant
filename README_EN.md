@@ -21,6 +21,8 @@ Screenshots show the installed extension on a synthetic course.
 
 The popup can close and you can switch tabs while Edge and the course tab stay open. Pause, stop, and continue keep the checkpoint. When updating, reload the existing extension from its original folder to keep its local answer cache, imported answers, and progress. An unpacked extension loaded from another folder can receive a different ID and separate storage.
 
+To review an existing course, open the mastery review section on the heatmap. Choose **Scan mastery**, then **Start corrections**. Eligible points below 100% are selected by default. The extension reuses existing questions and explanations, downloads unresolved questions together, and rescans mastery when the queue finishes. Edge may ask for temporary history access to recover an older result page. [Privacy](PRIVACY.md)
+
 ### Speed and sign-in recovery
 
 The default speed is 1.0×. Choose a preset from 0.25× through 2.0× or enter a custom multiplier within that range. The setting takes effect during a run and persists across browser restarts. The popup shows the effective speed and an estimate for the current phase when enough course information is available. Slow responses can temporarily reduce the effective speed. The extension checks page readiness, answer selections, and results at every speed, and pauses on platform rate limits or verification challenges.

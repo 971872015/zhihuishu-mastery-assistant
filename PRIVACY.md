@@ -6,6 +6,8 @@
 
 登录恢复仅识别指向当前任务的智慧树官方登录和单点登录地址。账号、密码、Cookie 及验证码由浏览器和平台处理。扩展读取登录界面的状态，在用户确认协议并点击后操作该页的原生按钮。断点保存用于恢复的课程热力图地址及任务记录。
 
+当选中的旧任务只记录了分数和提交时间，扩展可在你点「开始纠错」后请求临时浏览历史权限。查找限定在智慧树域名和每次提交前后各 12 秒，仅接纳与当前课程、知识点名称和知识点标识一致的记录。找回的地址保存在本机任务中，查找结束后释放该权限。
+
 ## 下载与分享
 
 - 用户主动同步社区库时，扩展只从所填公共 GitHub 仓库下载目录与指纹分片。请求不携带课程题目、扩展答案缓存、GitHub 令牌或浏览器登录凭据。GitHub 可能按其服务政策处理访问日志。
@@ -16,4 +18,6 @@
 ## English summary
 
 Course data, progress and answers are stored in the current browser profile. A voluntary community sync downloads static fingerprint data from the selected public GitHub repository. Question exports include course material and may only be shared with permission. A voluntary contribution export writes fingerprint data to a local file and leaves submission to you. Fingerprints can be linked to known questions, so sharing still requires permission. Contact the community maintainers for correction or removal requests.
+
+Legacy correction can request temporary browser history access. It looks for Zhihuishu result pages within 12 seconds of a saved submission and accepts only URLs matching the selected point and course. The extension saves accepted URLs locally and releases the permission after lookup.
 自动纠错贡献按课程授权，默认关闭。开启后，扩展可向官方社区答案库提交独立候选 PR。请求仅携带题目与选项指纹、旧答案指纹、新答案指纹、目录版本和验证状态。题面、课程标识、逐题反馈与解析保存在本机。GitHub 提交令牌只存于扩展的会话存储，浏览器关闭或扩展重新加载后需要重新提供。无凭据、授权已撤回或 GitHub API 权限缺失时，纠错候选留在本地。

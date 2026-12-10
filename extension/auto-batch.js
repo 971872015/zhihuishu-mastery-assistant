@@ -212,7 +212,7 @@ const MSAChatBatch = (() => {
       counts[status]++;
       return {id,name,mastery,status,discrepancy:done[id]?.mastery===100 && ['unstarted','partial'].includes(status)};
     });
-    const review = points.filter(row=>row.status==='partial' || row.discrepancy).length;
+    const review = points.filter(row=>row.status==='partial' || row.status==='unstarted').length;
     return {at:new Date().toISOString(),counts,points,review};
   }
 

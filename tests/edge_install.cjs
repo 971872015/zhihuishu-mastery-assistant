@@ -22,7 +22,7 @@ async function checkPermissions({evaluate,popup}) {
   assert.ok(permissions.origins.includes('https://raw.githubusercontent.com/*'));
   assert.ok(permissions.origins.every(origin=>supportedOrigins.has(origin)),JSON.stringify(permissions.origins));
   const manifest = await evaluate(popup,'chrome.runtime.getManifest()');
-  assert.deepEqual(manifest.optional_permissions || [],[]);
+  assert.deepEqual(manifest.optional_permissions, ['history']);
   assert.deepEqual(manifest.optional_host_permissions || [],['https://api.github.com/*']);
   assert.ok(!permissions.origins.includes('https://api.github.com/*'));
   assert.deepEqual(manifest.externally_connectable || {},{});

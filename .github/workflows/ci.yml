@@ -37,6 +37,10 @@ jobs:
         env:
           MSA_MASTERY_MODE: analysis
         run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-analysis"
+      - name: Edge selected mastery corrections and automatic recheck
+        env:
+          MSA_MASTERY_MODE: mastery-review
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-mastery-review"
       - name: Edge full-course JSON exchange
         env:
           MSA_MASTERY_MODE: batch

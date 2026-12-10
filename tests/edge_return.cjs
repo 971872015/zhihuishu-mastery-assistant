@@ -7,7 +7,7 @@ const C = require('../extension/core');
 const F = require('./fixture');
 const Community = require('../extension/community');
 
-async function openFixture({open,popup,evaluate,wait,value}, {points,group,courseId,controls=false,timed=false,analysis=false}) {
+async function openFixture({open,popup,evaluate,wait,value}, {points,group,courseId,controls=false,timed=false,analysis=false,reviewQueue=false}) {
   const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+courseId;
   const page = `<!doctype html><meta charset="utf-8"><main class="main-container"></main><script>
 const home=${JSON.stringify(home)};
@@ -17,6 +17,7 @@ const extra=${JSON.stringify(points.at(-1))};
 const traceBlockedOpens=${controls};
 const timed=${timed};
 const enableAnalysis=${JSON.stringify(analysis)};
+const reviewQueue=${reviewQueue};
 const retryCount={};
 const main=document.querySelector('main');
 const trace=entry=>sessionStorage.trace=JSON.stringify([...JSON.parse(sessionStorage.trace||'[]'),
@@ -67,7 +68,7 @@ function exam(id){
     '<div class="close-btn"><img alt="" width="18" height="18"></div></div></div><div class="left-box">'+practice.map(({question:q},i)=>{
       const type={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
       const options=retryCount[id] ? [...q.options].reverse().map((o,j)=>({...o,key:'ABCDEFGH'[j]})) : q.options;
-      return '<div class="exam-item" '+(i?'hidden':'')+'><div>'+type+'</div><div>'+(i+1)+'、</div><div>'+q.stem+'</div>'+options.map(o=>
+      return '<div class="exam-item" '+(i?'hidden':'')+'><div>'+type+'</div><div>'+(i+1)+'、</div><div>'+q.stem+(reviewQueue?' '+id:'')+'</div>'+options.map(o=>
         '<div><label><input name="q'+i+'" type="'+(q.type==='multi'?'checkbox':'radio')+'" value="'+o.text+'">'+
         (q.type==='judge'?'':o.key+'. ')+o.text+'</label></div>').join('')+'</div>';
     }).join('')+'</div><div class="up-btn disabled">上一题</div><div class="next-btn">下一题</div>'+
@@ -143,12 +144,13 @@ function renderAnalysis(id) {
       const label=q.type==='multi'?'checkbox':'radio';
       const expected=q.options.filter(o=>answers.includes(o.text)).map(o=>q.type==='judge'?o.text:o.key).join('、');
       return '<div class="exam-item"><div class="question-item"><div class="quest-type">'+type+'</div><div class="quest-title">'+
-        '<span class="option-index">'+(i+1)+'、</span><p class="option-name">'+q.stem+'</p></div>'+
+        '<span class="option-index">'+(i+1)+'、</span><p class="option-name">'+q.stem+(reviewQueue?' '+id:'')+'</p></div>'+
         q.options.map(o=>'<label class="el-'+label+' is-disabled '+(selected[i].includes(o.text)?'is-checked':'')+'">'+
           '<span class="el-'+label+'__label"><span>'+(q.type==='judge'?'':o.key+'.')+'</span>'+
           '<span class="preStyle">'+o.text+'</span></span></label>').join('')+
         '<div class="question-result '+(correct||unanswered?'':'error')+'"><p>'+(unanswered?'未作答':correct?'回答正确':'回答错误')+'</p></div>'+
-        '<div class="analysis"><p class="html-v-analysis">'+(i===4 && enableAnalysis==='partial'?'此题需要人工复核。':'正确答案：'+expected+'。')+
+        '<div class="analysis"><p class="html-v-analysis">'+(i===4 && (enableAnalysis==='partial' ||
+          reviewQueue && id===ids[1])?'此题需要人工复核。':'正确答案：'+expected+'。')+
         '</p></div></div></div>';
     });
   const paged=enableAnalysis==='paged';
@@ -186,7 +188,11 @@ trace({type:'load',path:location.pathname});display();
   let failHeatmap=controls;
   tab.on('Fetch.requestPaused',async event=>{
     const requestId=event.requestId;
-    if (event.request.url!==home) return tab.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
+    const url = new URL(event.request.url);
+    if (event.request.url!==home && !(reviewQueue && url.origin===new URL(home).origin &&
+        url.pathname.startsWith('/pointOfMastery/') && url.searchParams.get('recruitAndCourseId')===courseId)) {
+      return tab.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
+    }
     if (failHeatmap) {
       failHeatmap=false;
       return tab.send('Fetch.failRequest',{requestId,errorReason:'InternetDisconnected'});
@@ -316,6 +322,85 @@ module.exports = async args => {
   return 1;
 };
 module.exports.openFixture = openFixture;
+module.exports.verifyMasteryReview = async args=>{
+  const {profile,root,popup,evaluate,wait,value,log,connectWorker} = args;
+  const points = F.course().slice(0,5);
+  const group = points.map((row,i)=>i===4 ? {...row,question:{...row.question,type:'single',
+    options:[{key:'A',text:'赤'},{key:'B',text:'青'},{key:'C',text:'白'}]},answers:['青']} : row);
+  points[4] = group[4];
+  const courseId = 'msa-mastery-review';
+  const key = 'auto-v2:course:'+courseId;
+  const {tab,props,read,trace} = await openFixture(args,{points,group,courseId,analysis:true,reviewQueue:true});
+  const downloads = path.join(profile,'review-downloads');
+  fs.mkdirSync(downloads);
+  await root.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  const questions = {}, catalog = {}, previousResults = {};
+  const ids = [];
+  const selected = group.map(({answers},i)=>i===4?['赤']:answers);
+  let legacy;
+  for (const [i,{id:name}] of points.entries()) {
+    if (i===4) await evaluate(tab,`window.msaResult(${JSON.stringify(name)},5,${JSON.stringify(group.map(row=>row.answers))}); true`);
+    else await evaluate(tab,`window.msaResult(${JSON.stringify(name)},4,${JSON.stringify(selected)}); true`);
+    const url = await evaluate(tab,'location.href');
+    if (i===2) legacy = url;
+    const id = 'native-'+[...Buffer.from(name)].reduce((hash,byte)=>
+      BigInt.asUintN(64,(hash^BigInt(byte))*0x100000001b3n),0xcbf29ce484222325n).toString(16);
+    ids.push(id);
+    const entries = await Promise.all(group.map(async ({question})=>{
+      const row = {...question,stem:question.stem+' '+name};
+      return [await Community.questionId(row),row];
+    }));
+    Object.assign(questions,Object.fromEntries(entries));
+    catalog[id] = {name,questionIds:entries.map(([qid])=>qid),...(i===1 ? {
+      issue:{reason:'旧批次等待解析',questionIds:[]}} : {})};
+    previousResults['prior'+i] = {id,name,knowledge:name,result:{at:Date.now(),correct:i===4?5:4,total:5,
+      mastery:i===4?100:80,...(i===2 ? {} : {url})}};
+  }
+  await evaluate(tab,`history.pushState(null,'','/study/mastery?recruitAndCourseId=${courseId}'); dispatchEvent(new PopStateEvent('popstate')); true`);
+  const state = {state:'waiting',revision:1,active:null,courseAuthorized:true,
+    done:{[ids[0]]:{mastery:100,attempt:7,at:'old-cached-score'}},previousResults,
+    batch:{id:courseId,stage:'remaining',round:2,total:5,points:catalog,questions,answers:{}}};
+  await evaluate(popup,'chrome.storage.local.set('+JSON.stringify({[key]:state})+')');
+  await wait(()=>evaluate(popup,'refresh().then(()=>!document.querySelector("#mastery-scan").disabled)'));
+  await evaluate(popup,'document.querySelector("#mastery-scan").click()');
+  await wait(()=>evaluate(popup,'document.querySelector("#mastery-queue").textContent.includes("（4）")'));
+  await evaluate(popup,`document.querySelector('#mastery-audit-list input[value="${ids[3]}"]').click()`);
+  await evaluate(popup,'document.querySelector("#mastery-only-low").click()');
+  assert.equal(await evaluate(popup,'document.querySelector("#mastery-queue").textContent'),'开始纠错（3）');
+  assert.equal(await evaluate(popup,'document.querySelector("#mastery-queue").disabled'),false);
+  assert.equal((await read()).done[ids[0]],undefined);
+  assert.equal((await read()).done[ids[4]].mastery,100);
+  const worker = await connectWorker();
+  const at = previousResults.prior2.result.at;
+  // The test supplies exact history rows without granting access to any host browser history.
+  await evaluate(worker,`Object.defineProperty(chrome,'history',{configurable:true,value:{
+    search:async({startTime,endTime})=>startTime<${at} && endTime>${at} ?
+      [{url:${JSON.stringify(legacy.replace(courseId,'sibling-course'))}},{url:${JSON.stringify(legacy)}}] : [],
+    getVisits:async()=>[{visitTime:${at}}]}})`);
+  await evaluate(popup,'chrome.permissions.request=async()=>true; true');
+  await evaluate(popup,'document.querySelector("#mastery-queue").click()');
+  const ended = await wait(async()=>{
+    const row = await value('auto-ui',props);
+    return row.masteryAudit?.counts.mastered===3 && row.run.state==='waiting' && row;
+  },65000).catch(async error=>{throw Error(error.message+' '+JSON.stringify({run:await read(),trace:(await trace()).slice(-18)}));});
+  assert.equal(ended.masteryAudit.counts.partial,2);
+  assert.match(ended.masteryAudit.points.find(row=>row.id===ids[1]).action,/补充错题/);
+  const fixed = (await trace()).filter(row=>row.type==='submit');
+  assert.deepEqual(fixed.map(row=>[row.id,row.correct]),[[points[0].id,5],[points[2].id,5]]);
+  const report = await wait(()=>fs.readdirSync(downloads).find(name=>name==='remaining-questions.json'));
+  const file = JSON.parse(fs.readFileSync(path.join(downloads,report),'utf8'));
+  assert.deepEqual(file.points.map(point=>point.id),[ids[1]]);
+  assert.equal(file.feedback[0].questions[0].explanation,'此题需要人工复核。');
+  assert.deepEqual(file.feedback[0].questions[0].rejectedAnswers,[['赤']]);
+  const saved = await evaluate(popup,'chrome.storage.local.get('+JSON.stringify(key)+').then(row=>row['+JSON.stringify(key)+'])');
+  assert.equal(saved.masteryHistory[ids[0]][0].attempt,7);
+  assert.equal(saved.correctionRun.targets.length,3);
+  assert.equal(Object.keys(saved.batch.questions).length,25);
+  assert.equal(Object.keys(saved.previousResults).length,8);
+  log('mastery_review_pass',{automaticRescan:true,representedLow:4,selected:3,corrected:2,unresolved:1,
+    uncheckedUntouched:true,oldCompletionPreserved:true,historyScoped:true});
+  return 1;
+};
 module.exports.verifyAnalysis = async args=>{
   const {open,popup,evaluate,wait,value,send,log,connectWorker} = args;
   const wrong = ({question,answers})=>[question.options.find(option=>!answers.includes(option.text)).text];

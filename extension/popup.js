@@ -10,6 +10,7 @@ let refreshing = false;
 let pendingAction = false;
 let pickingAnswerFile = false;
 let masteryAudit;
+const masterySelection = new Set();
 let correctionFile;
 let speedSetting;
 
@@ -58,9 +59,11 @@ function showAuto(value) {
   const waiting = stage==='ready' || remaining;
   const canExchange = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked) && waiting &&
     (!remaining || batch.remaining > batch.manualReview);
-  const canAudit = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked);
+  const canAudit = !pendingAction && value.canScanMastery && !occupied && checked;
   $('mastery-scan').disabled = !canAudit;
-  $('mastery-queue').disabled = !canAudit || !masteryAudit || ['running','idle','login'].includes(state);
+  const startCorrection = $('mastery-queue');
+  startCorrection.textContent = '开始纠错（'+masterySelection.size+'）';
+  startCorrection.disabled = !canAudit || !value.canStartCorrection || !masterySelection.size;
   $('review-open').disabled = !canExchange || !remaining;
   const done = Object.keys(run?.done || {}).length;
   const pending = run?.pendingPoints?.length;
@@ -118,15 +121,18 @@ async function refresh() {
     const nextScope = JSON.stringify([activeTab,auto.course]);
     if (scope!==nextScope) {
       scope = nextScope;
-      masteryAudit = correctionFile = null;
-      showAudit();
+      setAudit(null);
+      correctionFile = null;
       $('review-form').hidden = true;
       $('login-agreement').checked = false;
       $('auto-correction-enabled').checked = correction.enabled;
       $('auto-correction-account').value = correction.account;
       $('auto-correction-token').value = '';
     }
-    if (!pendingAction) $('auto-consent').checked = Boolean(auto.courseAuthorized);
+    if (!pendingAction) {
+      $('auto-consent').checked = Boolean(auto.courseAuthorized);
+      setAudit(auto.masteryAudit);
+    }
     showAuto(auto);
     showCommunity(community);
     showCorrectionSharing(correction);
@@ -226,34 +232,56 @@ function showAudit() {
   const names = {unstarted:'未完成',partial:'部分掌握',mastered:'100%',exempt:'免考',unknown:'无法识别'};
   $('mastery-audit-status').textContent = masteryAudit ? [
     ...Object.entries(masteryAudit.counts).map(([key,count])=>names[key]+' '+count),
-    '待纠错 '+masteryAudit.review
+    '待纠错 '+masteryAudit.review,
+    ...(masteryAudit.counts.unknown ? ['无法识别的知识点可取消筛选后查看'] : [])
   ].join(' · ') : '';
   $('mastery-audit-list').replaceChildren(...(masteryAudit?.points || []).flatMap(row=>{
     const low = ['unstarted','partial'].includes(row.status);
     if ($('mastery-only-low').checked && !low) return [];
     const label = document.createElement('label');
     label.className = 'check';
-    if (row.status==='partial') {
+    if (row.processable) {
       const pick = document.createElement('input');
       pick.type = 'checkbox';
       pick.value = row.id;
-      pick.checked = true;
+      pick.checked = masterySelection.has(row.id);
+      pick.onchange = () => {
+        if (pick.checked) masterySelection.add(row.id);
+        else masterySelection.delete(row.id);
+        if (autoStatus) showAuto(autoStatus);
+      };
       label.append(pick);
     }
-    label.append(row.name+' · '+(row.mastery===null ? names[row.status] : row.mastery+'%')+(row.discrepancy?' · 与历史记录不一致':''));
+    label.append([row.name,row.mastery===null || row.status==='exempt' ? names[row.status] : row.mastery+'%',
+      row.discrepancy ? '已保留此前的完成记录' : '',row.reason,row.action].filter(Boolean).join(' · '));
     return [label];
   }));
 }
+function setAudit(audit) {
+  if (masteryAudit?.at===audit?.at) return;
+  masteryAudit = audit;
+  masterySelection.clear();
+  for (const row of audit?.points || []) {
+    if (row.processable) masterySelection.add(row.id);
+  }
+  showAudit();
+}
 $('mastery-only-low').onchange = showAudit;
 $('mastery-scan').onclick = () => act(async()=>{
-  masteryAudit = await call('auto-mastery-scan',consent());
-  showAudit();
+  setAudit(await call('auto-mastery-scan',consent()));
 });
 $('mastery-queue').onclick = () => act(async()=>{
-  const ids = [...$('mastery-audit-list').querySelectorAll('input:checked')].map(input=>input.value);
+  const ids = [...masterySelection];
   if (!ids.length) throw Error('请选择要复核的知识点');
-  const {count} = await call('auto-review-queue',{...consent(),ids});
-  message(count ? '已加入 '+count+' 个知识点' : '所选知识点已在队列、已达到 100% 或尚无已采集题组');
+  const needsHistory = masteryAudit.points.some(row=>masterySelection.has(row.id) && row.needsHistory);
+  const history = {permissions:['history']};
+  const useHistory = needsHistory && await chrome.permissions.request(history);
+  try {
+    const {count} = await call('auto-review-queue',{...consent(),ids,useHistory});
+    message(count ? '已开始纠错 '+count+' 个知识点，结束后自动复扫' : '所选知识点已达到 100% 或暂无可用的解析与答案');
+  } finally {
+    if (useHistory) await chrome.permissions.remove(history);
+  }
 });
 
 function showCorrection() {

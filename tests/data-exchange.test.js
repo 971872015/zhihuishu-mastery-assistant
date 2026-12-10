@@ -121,7 +121,7 @@ test('a mastery audit distinguishes unknown and exempt from 80% and preserves pr
     {id:'d',mastery:null,exempt:true},{id:'e',mastery:null}];
   const audit = Batch.audit(records,prior);
   assert.deepEqual(audit.counts,{unstarted:1,partial:1,mastered:1,exempt:1,unknown:1});
-  assert.equal(audit.review,1);
+  assert.equal(audit.review,2);
   assert.equal(audit.points[1].discrepancy,true);
   assert.equal(prior.b.mastery,100);
 });

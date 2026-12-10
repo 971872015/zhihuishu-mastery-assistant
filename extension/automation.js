@@ -181,6 +181,7 @@ function mount() {
     }
     return false;
   }
+  const masteryRows = cards => cards.map(({id,name,mastery,exempt})=>({id,name,mastery,exempt:exempt===true}));
   async function mastery(surface, run, send) {
     const {list,total} = Native.cards(surface.root);
     const ids = list.map(card=>card.id);
@@ -198,10 +199,12 @@ function mount() {
       }
     }
     const unknown = list.filter(card=>card.mastery===null && !card.exempt).map(card=>card.id);
-    const eligible = list.filter(card=>card.mastery!==null && card.mastery<100).map(card=>card.id);
+    const eligible = list.filter(card=>!card.exempt && card.mastery!==null && card.mastery<100).map(card=>card.id);
     const excluded = new Set([...(run.batch?.excluded || []),...pending]);
     const history = eligible.filter(id=>Object.hasOwn(run.analysisQueue || {},id));
-    const remaining = [...history,...eligible.filter(id=>!history.includes(id) && !excluded.has(id) && id!==run.active?.id)];
+    const correction = run.correctionPending;
+    const remaining = correction ? eligible.filter(id=>correction.includes(id)) :
+      [...history,...eligible.filter(id=>!history.includes(id) && !excluded.has(id) && id!==run.active?.id)];
     const id = run.active?.id || remaining[0];
     pacer.observe(JSON.stringify([surface.view.course,run.revision,run.batch?.stage]),id ?? null,
       remaining.length+Number(Boolean(run.active)),run.batch?.stage);
@@ -210,7 +213,7 @@ function mount() {
         missingMasterySince ??= Date.now();
         if (Date.now()-missingMasterySince < 8000) return;
       }
-      const completed = await send('finish',{ids,eligible,unknown});
+      const completed = await send('finish',{ids,eligible,unknown,...(correction ? {rows:masteryRows(list)} : {})});
       if (completed?.batch?.exportPending) queued = true;
       return;
     }
@@ -231,11 +234,12 @@ function mount() {
       if (next?.state==='running' && !next.active) queued = true;
       return;
     }
-    if (!await send('claim',{id,mastery:card.mastery,name:card.name,courseTotal:total})) return;
+    const claimed = await send('claim',{id,mastery:card.mastery,name:card.name,courseTotal:total});
+    if (!claimed) return;
     if (!await paced('point',surface,run)) return;
-    const historical = Object.hasOwn(run.analysisQueue || {},id) || run.active?.historical;
+    const historical = claimed.active?.historical;
     if (historical) {
-      const url = run.analysisQueue?.[id] || run.active?.historyUrl;
+      const url = claimed.active.historyUrl;
       if (Study.courseId(url)===surface.view.course && Study.knowledgeId(url)) {
         expectNavigation(surface,run,{phase:Study.resultPath.test(new URL(url).pathname) ? 'result' : 'analysis',point:id,
           knowledge:Study.knowledgeId(url),note:'载入已有作答记录',analysisTarget:id});
@@ -651,8 +655,7 @@ function mount() {
       const surface = inspect();
       if (!surface?.view.allowed || surface.view.phase!=='mastery' || surface.view.loading) return reply(null);
       const cards = Native.cards(surface.root);
-      return reply(validMasteryCards(cards) ? {course:surface.view.course,rows:cards.list.map(({id,name,mastery,exempt})=>
-        ({id,name,mastery,exempt:exempt===true}))} : null);
+      return reply(validMasteryCards(cards) ? {course:surface.view.course,total:cards.total,rows:masteryRows(cards.list)} : null);
     }
     if (message?.kind === 'auto-wake') wake();
     if (message?.kind === 'auto-interrupt') {
