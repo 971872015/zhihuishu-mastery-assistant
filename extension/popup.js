@@ -56,16 +56,17 @@ function showAuto(value) {
   const stage = batch?.stage;
   const remaining = stage==='remaining';
   const waiting = stage==='ready' || remaining;
-  const canExchange = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked) && waiting;
+  const canExchange = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked) && waiting &&
+    (!remaining || batch.remaining > batch.manualReview);
   const canAudit = !pendingAction && ready && phase==='mastery' && !occupied && (owned || checked);
   $('mastery-scan').disabled = !canAudit;
-  $('mastery-queue').disabled = !canAudit || !masteryAudit || Boolean(run?.active) || ['running','idle','login'].includes(state);
+  $('mastery-queue').disabled = !canAudit || !masteryAudit || ['running','idle','login'].includes(state);
   $('review-open').disabled = !canExchange || !remaining;
   const done = Object.keys(run?.done || {}).length;
   const pending = run?.pendingPoints?.length;
   $('auto-summary').textContent = occupied ? '另一个标签页正在运行' : state==='login' ? labels.login : !ready ? '等待打开获准课程' :
     state==='running' && stage==='scan' ? '正在扫描' :
-    state==='waiting' && remaining ? '等待补充答案' : labels[state] || '待开始';
+    state==='waiting' && remaining ? (batch.remaining>batch.manualReview ? '等待补充答案' : '等待历史解析复核') : labels[state] || '待开始';
   $('current-point').textContent = run?.active?.name || (ready ? '当前无正在处理的知识点' : '请打开课程的掌握度热力图');
   $('course-size').textContent = run?.courseTotal || batch?.total ? '课程 '+(run.courseTotal || batch.total)+' 项' : '';
   $('scanned-count').textContent = batch?.scanned ?? 0;
@@ -78,7 +79,7 @@ function showAuto(value) {
   $('auto-consent').disabled = !ready || occupied || pendingAction;
   $('auto-batch-start').disabled = pendingAction || !ready || !checked || occupied || Boolean(run?.active?.intent) ||
     Boolean(batch && stage!=='done') || phase!=='mastery' || state==='running';
-  $('auto-start').disabled = pendingAction || !ready || occupied || !checked || state==='complete' ||
+  $('auto-start').disabled = pendingAction || !ready || occupied || !checked || (state==='complete' && phase!=='analysis') ||
     (owned && ['running','login'].includes(state)) || state==='idle';
   $('auto-start').classList.toggle('primary',state==='paused' || state==='stopped');
   $('auto-pause').disabled = pendingAction || occupied || !['running','waiting','login'].includes(state);
@@ -92,7 +93,8 @@ function showAuto(value) {
     (state==='paused' && !run.active);
   $('auto-contribute').disabled = pendingAction || !ready || !run?.canContribute || occupied || (!owned && !checked) ||
     !contributionReady;
-  $('exchange-note').textContent = remaining ? '下载本轮待补充题目，再导入对应答案。' :
+  $('exchange-note').textContent = remaining ? (batch.remaining>batch.manualReview ? '下载待补充错题，再导入答案。' :
+    '请打开仍需复核的知识点的历史解析。') :
     waiting ? '下载待解答题目，再导入对应答案。' : '';
   for (const id of ['export','import','file','raw']) exchange(id).disabled = !canExchange;
   $('paste').hidden = !waiting;
@@ -113,7 +115,7 @@ async function refresh() {
   try {
     const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
     activeTab = tab?.id;
-    const [auto,community] = await Promise.all([call('auto-ui'),call('community-status')]);
+    const [auto,community,correction] = await Promise.all([call('auto-ui'),call('community-status'),call('correction-status')]);
     const nextScope = JSON.stringify([activeTab,auto.course]);
     if (scope!==nextScope) {
       scope = nextScope;
@@ -122,9 +124,13 @@ async function refresh() {
       showAudit();
       $('review-form').hidden = true;
       $('login-agreement').checked = false;
+      $('auto-correction-enabled').checked = correction.enabled;
+      $('auto-correction-account').value = correction.account;
+      $('auto-correction-token').value = '';
     }
     showAuto(auto);
     showCommunity(community);
+    showCorrectionSharing(correction);
   } catch (error) { message(error.message); }
   finally { refreshing = false; }
 }
@@ -225,10 +231,11 @@ function showAudit() {
     if ($('mastery-only-low').checked && !low) return [];
     const label = document.createElement('label');
     label.className = 'check';
-    if (low) {
+    if (row.status==='partial') {
       const pick = document.createElement('input');
       pick.type = 'checkbox';
       pick.value = row.id;
+      pick.checked = true;
       label.append(pick);
     }
     label.append(row.name+' · '+(row.mastery===null ? names[row.status] : row.mastery+'%')+(row.discrepancy?' · 与历史记录不一致':''));
@@ -322,6 +329,32 @@ $('community-form').onsubmit = async event => {
     await refresh();
   } catch (error) { $('community-error').textContent = error.message; }
   finally { confirm.disabled = false; }
+};
+
+function showCorrectionSharing({counts}) {
+  $('auto-correction-status').textContent = [
+    '待提交 '+counts.queued,'已发 PR '+(counts.submitted+counts.closed),
+    ...(counts.stale ? ['版本冲突 '+counts.stale] : []),
+    ...(counts.blocked ? ['待配置权限或重试 '+counts.blocked] : [])
+  ].join(' · ');
+}
+$('auto-correction-form').onsubmit = async event=>{
+  event.preventDefault();
+  const save = $('auto-correction-save');
+  if (save.disabled) return;
+  save.disabled = true;
+  const field = $('auto-correction-token');
+  const token = field.value.trim();
+  try {
+    if (token && !await chrome.permissions.request({origins:['https://api.github.com/*']})) {
+      throw Error('GitHub API 权限未授予，待贡献内容仍保存在本地');
+    }
+    const data = await call('correction-set',{...consent(),enabled:$('auto-correction-enabled').checked,
+      account:$('auto-correction-account').value.trim(),token});
+    showCorrectionSharing(data);
+    message('社区纠错贡献设置已保存');
+  } catch (error) { message(error.message); }
+  finally { field.value = ''; save.disabled = false; }
 };
 
 $('auto-contribute').onclick = () => {

@@ -16,3 +16,4 @@
 ## English summary
 
 Course data, progress and answers are stored in the current browser profile. A voluntary community sync downloads static fingerprint data from the selected public GitHub repository. Question exports include course material and may only be shared with permission. A voluntary contribution export writes fingerprint data to a local file and leaves submission to you. Fingerprints can be linked to known questions, so sharing still requires permission. Contact the community maintainers for correction or removal requests.
+自动纠错贡献按课程授权，默认关闭。开启后，扩展可向官方社区答案库提交独立候选 PR。请求仅携带题目与选项指纹、旧答案指纹、新答案指纹、目录版本和验证状态。题面、课程标识、逐题反馈与解析保存在本机。GitHub 提交令牌只存于扩展的会话存储，浏览器关闭或扩展重新加载后需要重新提供。无凭据、授权已撤回或 GitHub API 权限缺失时，纠错候选留在本地。

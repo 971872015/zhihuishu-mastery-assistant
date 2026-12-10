@@ -33,6 +33,10 @@ jobs:
         env:
           MSA_MASTERY_MODE: return
         run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-return"
+      - name: Edge platform analysis, targeted export and correction
+        env:
+          MSA_MASTERY_MODE: analysis
+        run: node tests/edge_extension.cjs "$env:RUNNER_TEMP/msa-release" "$env:RUNNER_TEMP/msa-analysis"
       - name: Edge full-course JSON exchange
         env:
           MSA_MASTERY_MODE: batch

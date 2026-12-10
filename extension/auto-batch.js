@@ -30,7 +30,7 @@ const MSAChatBatch = (() => {
     return {batch:{...batch,questions,points:{...batch.points,[active.id]:point}},entries};
   }
 
-  function sources(legacy, certified, community, rejected = {}) {
+  function sources(legacy, certified, community, rejected = {}, catalog) {
     const memo = new Map();
     async function saved(id, question) {
       if (certified[id] === null) return null;
@@ -39,10 +39,18 @@ const MSAChatBatch = (() => {
       const local = verified || C.valid(question,legacy[C.key(question)]?.answers);
       const remote = await Community.materialize(community.get(id),question);
       if (local && remote && !Bank.sameAnswers(local,remote)) return null;
-      return remote ? {answers:remote,source:'community'} : local && {answers:local,source:'bank'};
+      return remote ? {answers:remote,source:'community',...(catalog ? {
+        community:{source:catalog.source,version:catalog.version,answer:community.get(id).answer}
+      } : {})} : local && {answers:local,source:'bank'};
     }
     return async (batch, point, id, question) => {
       const allowed = answer=>answer && !(rejected[id] || []).some(row=>Bank.sameAnswers(row.answers,answer.answers));
+      const evidence = batch.points[point]?.validation?.[id];
+      const known = C.valid(question,evidence?.answers);
+      if (known && ['correct','corrected','pending'].includes(evidence.state)) {
+        const platform = {answers:known,source:'platform'};
+        return allowed(platform) ? platform : null;
+      }
       const imported = C.valid(question,batch.answers[point]?.[id]);
       const submitted = imported && {answers:imported,source:'chat'};
       if (batch.points[point]?.review?.includes(id)) return allowed(submitted) ? submitted : null;
@@ -80,7 +88,7 @@ const MSAChatBatch = (() => {
     let canContinue = false;
     const points = Object.fromEntries(Object.entries(batch.points).map(([id,point])=>{
       const {issue,...resolved} = point;
-      if (!issue || issue.questionIds.some(qid=>batch.missing[id]?.includes(qid))) return [id,point];
+      if (!issue?.questionIds.length || issue.questionIds.some(qid=>batch.missing[id]?.includes(qid))) return [id,point];
       canContinue = true;
       return [id,resolved];
     }));
@@ -131,6 +139,7 @@ const MSAChatBatch = (() => {
         !Array.isArray(data.points) || !data.points.length) throw Error('答案的课程、批次或轮次与本次导出不符');
     const answers = {...batch.answers};
     const revisions = {...batch.revisions};
+    const points = {...batch.points};
     const seen = new Set();
     for (const row of data.points) {
       const id = row?.pointId;
@@ -141,6 +150,7 @@ const MSAChatBatch = (() => {
       }
       seen.add(id);
       const pointAnswers = {...answers[id]};
+      const validation = {...point.validation};
       const changes = {};
       const answered = new Set();
       for (const item of row.answers) {
@@ -151,10 +161,21 @@ const MSAChatBatch = (() => {
         if (point.review?.includes(qid)) {
           const old = answers[id]?.[qid] || point.failed?.answers[qid];
           const evidence = point.failed?.feedback[qid];
-          if (evidence && !Bank.sameAnswers(evidence.expected,pointAnswers[qid])) {
+          if (evidence?.expected && !Bank.sameAnswers(evidence.expected,pointAnswers[qid])) {
             throw Error(point.name+' 的修订与平台明确给出的参考答案不一致');
           }
+          const invalid = point.validation?.[qid];
+          if (['wrong','pending'].includes(invalid?.state) && Bank.sameAnswers(invalid.previous,pointAnswers[qid])) {
+            throw Error(point.name+' 的修订重复了平台已判错的答案');
+          }
           if (!Bank.sameAnswers(old,pointAnswers[qid])) changes[qid] = {before:old || null,after:pointAnswers[qid]};
+        }
+        if (!validation[qid]) validation[qid] = {state:'unverified'};
+        else if (validation[qid].state==='wrong') {
+          validation[qid] = {...validation[qid],state:'pending'};
+        } else if (['correct','corrected'].includes(validation[qid].state) &&
+            !Bank.sameAnswers(validation[qid].answers,pointAnswers[qid])) {
+          throw Error(point.name+' 的导入会覆盖平台已判对的答案');
         }
         answered.add(qid);
       }
@@ -164,8 +185,9 @@ const MSAChatBatch = (() => {
       }
       if (Object.keys(changes).length) revisions[id] = [...(revisions[id] || []),{at:new Date().toISOString(),round:batch.round,changes}];
       answers[id] = pointAnswers;
+      points[id] = {...point,validation};
     }
-    return {...batch,stage:batch.stage === 'ready' ? 'answer' : 'remaining',answers,revisions,exportPending:false};
+    return {...batch,stage:batch.stage === 'ready' ? 'answer' : 'remaining',answers,revisions,points,exportPending:false};
   }
 
   function audit(rows,done) {

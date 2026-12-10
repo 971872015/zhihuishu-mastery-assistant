@@ -19,7 +19,7 @@ const installed = [process.env['ProgramFiles(x86)'],process.env.ProgramFiles].fi
   .map(base=>path.join(base,'Microsoft','Edge','Application','msedge.exe')).find(file=>fs.existsSync(file));
 const browser = process.env.MSA_BROWSER_EXE || process.env.MSA_EDGE_EXE || installed || 'msedge';
 const mode = process.env.MSA_MASTERY_MODE || 'batch';
-assert.ok(['batch','return','recovery','community','controls','install','upgrade','login','speed'].includes(mode),'Unknown MSA_MASTERY_MODE');
+assert.ok(['batch','return','analysis','recovery','community','controls','install','upgrade','login','speed'].includes(mode),'Unknown MSA_MASTERY_MODE');
 const log = (event,fields={})=>console.log(JSON.stringify({event,mode,environment:'Browser with intercepted synthetic course',...fields}));
 const sleep = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function wait(action,timeout=18000) {
@@ -119,7 +119,8 @@ async function main() {
     passes = await withBrowser(extension,test.exercise);
     passes += await withBrowser(extension,test.restart);
   } else {
-    const exercise = mode==='return' || mode==='controls' ? require('./edge_return.cjs') :
+    const exercise = mode==='analysis' ? require('./edge_return.cjs').verifyAnalysis :
+      mode==='return' || mode==='controls' ? require('./edge_return.cjs') :
       mode==='community' ? require('./edge_community.cjs') :
       mode==='login' ? require('./edge_login.cjs') :
       mode==='install' ? require('./edge_install.cjs').fresh : require('./edge_native.cjs');

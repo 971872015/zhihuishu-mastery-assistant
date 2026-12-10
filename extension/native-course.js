@@ -40,7 +40,8 @@ function inspect(course) {
     return {root,native:true,offline:false,view:{course,phase:'mastery',point:null,allowed:!blocked,blocked,loading}};
   }
   const onResult = Study.resultPath.test(path);
-  if (path !== '/exam' && !onResult) return null;
+  const onAnalysis = path === '/examAnalysis';
+  if (path !== '/exam' && !onResult && !onAnalysis) return null;
   const params = new URL(location.href).searchParams;
   const nameParam = onResult ? 'nodeName' : 'name';
   const names = params.getAll(nameParam);
@@ -48,6 +49,13 @@ function inspect(course) {
   const point = idFor(name);
   const knowledge = Study.knowledgeId(location.href);
   if (names.length!==1 || !point || !knowledge) return null;
+  if (onAnalysis) {
+    const title = C.norm(root.querySelector('.header .nodename')?.textContent);
+    const mismatch = Boolean(title && name!==title);
+    return {root,native:true,offline:false,view:{course,point,name,knowledge,phase:'analysis',
+      loading:!title || !root.querySelector('.answer-card .list .item'),allowed:!blocked && !mismatch,
+      blocked:blocked || (mismatch ? '解析页知识点与课程导航记录不一致' : null)}};
+  }
   if (onResult) {
     const panel = resultPanel(root);
     const title = C.norm(panel?.querySelector('.backup-title')?.innerText);
@@ -99,6 +107,66 @@ function pointButton(card) {
   const entries = [...(card?.panel?.querySelectorAll('button') || [])].filter(button=>shown(button) && !button.disabled &&
     C.norm(button.innerText)==='提升掌握度');
   return entries.length===1 ? entries[0] : null;
+}
+function labelled(root, labels) {
+  if (!root) return null;
+  const match = node=>labels.includes(C.norm(node.textContent)) && shown(node) &&
+    !node.matches('.disabled,:disabled,[aria-disabled=true]');
+  const controls = [...root.querySelectorAll('button,a,[role=button],.submit')].filter(match);
+  if (controls.length) return controls.length===1 ? controls[0] : null;
+  const nodes = [...root.querySelectorAll('div,span')].filter(match);
+  const outer = nodes.filter(node=>!nodes.some(other=>node!==other && other.contains(node)));
+  return outer.length===1 ? outer[0] : null;
+}
+const analysisLabels = ['查看作答记录与解析','查看答题记录与解析','查看答案解析','查看解析'];
+const openAnalysis = root => labelled(resultPanel(root) || root,analysisLabels);
+const pointAnalysis = card => labelled(card?.panel,[...analysisLabels,'查看作答记录','查看答题记录']);
+const retryAnalysis = root => labelled(root.querySelector('.header .right'),['重新答题']);
+function analysisRows(root) {
+  const fields = [...root.querySelectorAll('.left-box .exam-item .question-item')].filter(rendered);
+  const card = answerCard(root);
+  if (!fields.length || fields.length!==card.length || fields.length>50) return null;
+  const types = {'单选题':'single','多选题':'multi','判断题':'judge'};
+  const rows = fields.map((field,i)=>{
+    const index = Number(C.norm(field.querySelector('.option-index')?.textContent).match(/^(\d+)[、.]?$/)?.[1]);
+    const stem = C.norm(field.querySelector('.option-name')?.textContent);
+    const type = types[C.norm(field.querySelector('.quest-type')?.textContent)];
+    const result = field.querySelector('.question-result');
+    const message = C.norm(result?.querySelector('p')?.textContent);
+    const status = message.startsWith('回答正确') ? 'correct' : message.startsWith('回答错误') ? 'wrong' :
+      /^(?:未作答|没有作答)/.test(message) ? 'unanswered' : null;
+    if (index!==i+1 || !stem || !type || !status || (status==='correct')!==card[i].classList.contains('green') ||
+        (status==='wrong')!==card[i].classList.contains('red')) return null;
+    const labels = [...field.querySelectorAll('label.el-radio,label.el-checkbox')];
+    const options = labels.map(label=>{
+      const caption = label.querySelector('.el-radio__label,.el-checkbox__label');
+      const prefix = C.norm(caption?.firstElementChild?.textContent).match(/^([A-H])[.、]$/)?.[1];
+      const text = C.norm(caption?.querySelector('.preStyle')?.textContent) || optionText(caption,type);
+      return {key:prefix || (type==='judge' ? text : null),text};
+    });
+    if (options.length<2 || options.length>8 || options.some(row=>!row.key || !row.text) ||
+        new Set(options.map(row=>row.key)).size!==options.length || new Set(options.map(row=>row.text)).size!==options.length) return null;
+    const answers = options.filter((_,j)=>labels[j].classList.contains('is-checked')).map(row=>row.text);
+    if (status==='unanswered' ? answers.length!==0 : !C.valid({type,options},answers)) return null;
+    const question = {stem,type,options};
+    const explanation = C.norm(field.querySelector('.html-v-analysis')?.textContent).slice(0,2000);
+    const explicit = C.lines(field.innerText).map(line=>line.match(/^(?:正确答案|参考答案)\s*:\s*(.+)$/)?.[1]).filter(Boolean);
+    const marked = labels.flatMap((label,j)=>label.classList.contains('is-correct') ||
+      label.getAttribute('data-correct')==='true' ? [options[j].text] : []);
+    const mentions = [...explanation.matchAll(/(?:^|[。!])\s*(?:(?:本题)?(?:正确答案|参考答案)(?:\s*:|\s*是|\s*为)|(?:因此|所以)?故选|本题应选)\s*([^。!]+)(?=[。!]|$)/g)]
+      .map(hit=>hit[1].trim());
+    const references = [...new Set([...explicit,...mentions].map(text=>text.replace(/[。!]$/,'')))];
+    const reference = references.length===1 ? references[0] : '';
+    const stated = reference && (C.fromReference({...question,reference}) ||
+      C.valid(question,[reference.replace(/^[「『“"]|[」』”"]$/g,'')]));
+    const exact = !references.length && C.valid(question,[explanation.replace(/[。!]$/,'')]);
+    const expected = references.length>1 ? null : marked.length ?
+      ((!stated || marked.length===stated.length && marked.every(x=>stated.includes(x))) ? C.valid(question,marked) : null) :
+      stated || exact || null;
+    return {question,answers,status,expected,explanation};
+  });
+  const keys = rows.filter(Boolean).map(({question})=>C.key(question));
+  return rows.every(Boolean) && new Set(keys).size===rows.length ? rows : null;
 }
 function revealPoint(card) {
   if (!shown(card?.trigger)) return false;
@@ -233,5 +301,5 @@ function feedback(root) {
   }).slice(0,50);
 }
 globalThis.MSANativeCourse={inspect,restriction,cards,pointButton,revealPoint,form,button,incomplete,masteryBack,historyReturns,
-  selected,questionText,completeCard,result,feedback};
+  selected,questionText,completeCard,result,feedback,openAnalysis,pointAnalysis,retryAnalysis,analysisRows};
 })();

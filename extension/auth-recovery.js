@@ -20,7 +20,7 @@ function targetCourse(value) {
   }
   const course = Study.courseId(url?.href);
   if (!course) return null;
-  return ['/study/mastery','/exam'].includes(url.pathname) || Study.resultPath.test(url.pathname) ? course : null;
+  return ['/study/mastery','/exam','/examAnalysis'].includes(url.pathname) || Study.resultPath.test(url.pathname) ? course : null;
 }
 
 function loginRoute(href) {

@@ -18,7 +18,7 @@ function knowledgeId(href) {
   if (!courseId(href)) return null;
   const url = new URL(href);
   if (resultPath.test(url.pathname)) return url.pathname.split('/')[4];
-  if (url.pathname !== '/exam') return null;
+  if (!['/exam','/examAnalysis'].includes(url.pathname)) return null;
   const ids = url.searchParams.getAll('knowledgeId');
   return ids.length === 1 && /^[\w-]{1,128}$/.test(ids[0]) ? ids[0] : null;
 }

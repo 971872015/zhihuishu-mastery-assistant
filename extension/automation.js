@@ -71,8 +71,10 @@ function reached(surface, target) {
       return paged && total === target.total && row.question.index === index && (target.batch || row.key !== fromKey) && (!key || row.key === key);
     }
     if (phase === 'result') {
-      return validScore(Native.result(surface.root),target.total);
+      const score = Native.result(surface.root);
+      return validScore(score,target.total ?? score.total) && score.total>0;
     }
+    if (phase==='analysis') return !surface.view.loading && Boolean(Native.analysisRows(surface.root));
     if (phase==='mastery') return !surface.view.loading && validMasteryCards(Native.cards(surface.root));
     return true;
   } catch {
@@ -109,6 +111,7 @@ function mount() {
   let scopeMissingSince;
   let scopeReported = false;
   let loginResultSince;
+  let analysisWaitingSince;
   let pollPending = false;
   function schedulePoll() {
     if (pollPending) return;
@@ -196,7 +199,8 @@ function mount() {
     const unknown = list.filter(card=>card.mastery===null && !card.exempt).map(card=>card.id);
     const eligible = list.filter(card=>card.mastery!==null && card.mastery<100).map(card=>card.id);
     const excluded = new Set([...(run.batch?.excluded || []),...pending]);
-    const remaining = eligible.filter(id=>!excluded.has(id) && id!==run.active?.id);
+    const history = eligible.filter(id=>Object.hasOwn(run.analysisQueue || {},id));
+    const remaining = [...history,...eligible.filter(id=>!history.includes(id) && !excluded.has(id) && id!==run.active?.id)];
     const id = run.active?.id || remaining[0];
     pacer.observe(JSON.stringify([surface.view.course,run.revision,run.batch?.stage]),id ?? null,
       remaining.length+Number(Boolean(run.active)),run.batch?.stage);
@@ -228,6 +232,30 @@ function mount() {
     }
     if (!await send('claim',{id,mastery:card.mastery,name:card.name,courseTotal:total})) return;
     if (!await paced('point',surface,run)) return;
+    const historical = Object.hasOwn(run.analysisQueue || {},id) || run.active?.historical;
+    if (historical) {
+      const url = run.analysisQueue?.[id] || run.active?.historyUrl;
+      if (Study.courseId(url)===surface.view.course && Study.knowledgeId(url)) {
+        expectNavigation(surface,run,{phase:Study.resultPath.test(new URL(url).pathname) ? 'result' : 'analysis',point:id,
+          knowledge:Study.knowledgeId(url),note:'载入已有作答记录',analysisTarget:id});
+        location.assign(url);
+        return;
+      }
+      let seen;
+      const control = () => {
+        const match = Native.cards(surface.root).list.find(item=>item.id===id);
+        const button = Native.pointAnalysis(match);
+        if (button) return button;
+        if (match && (match.trigger!==seen?.trigger || document.hidden!==seen.hidden) && Native.revealPoint(match)) {
+          seen = {trigger:match.trigger,hidden:document.hidden};
+        }
+        return null;
+      };
+      if (await settle(surface,()=>actionable(control())) && await navigate(control,surface,run,
+        {phase:'analysis',point:id,note:'查看已有作答记录',analysisTarget:id},undefined,false)) return;
+      if (current(surface)) await send('analysis-unavailable',{id});
+      return;
+    }
     let revealed;
     const pointButton = () => {
       const fresh = Native.cards(surface.root).list.find(item=>item.id===id && item.mastery!==null && item.mastery<100);
@@ -374,14 +402,52 @@ function mount() {
   async function result(surface, run, send) {
     const {view} = surface;
     const active = run.active?.id===view.point ? run.active : null;
-    if (!Object.hasOwn(run.done,view.point) && !active?.result) {
+    if (active?.returning) return returnToMastery(surface,run);
+    let saved = active;
+    if ((!Object.hasOwn(run.done,view.point) || active?.historical) && !active?.result) {
       const score = Native.result(surface.root);
-      const expected = active?.total ?? (run.pendingPoints?.includes(view.point) ? score.total : undefined);
+      const expected = active?.total ?? (active?.historical || run.pendingPoints?.includes(view.point) ? score.total : undefined);
       if (!validScore(score,expected)) return recoverResult(surface,run);
       const next = await send('result',{...score,feedback:Native.feedback(surface.root)});
       if (!next) throw Error('结果页与待确认的提交不一致');
+      saved = next.active;
+    }
+    if (saved?.result?.correct < saved?.result?.total) {
+      const control = () => Native.openAnalysis(surface.root);
+      if (await paced('turn',surface,run) && await settle(surface,()=>actionable(control())) &&
+          await navigate(control,surface,run,{phase:'analysis',point:view.point,knowledge:view.knowledge,
+            note:'查看作答记录与解析',analysisTarget:view.point},undefined,false)) return;
+      if (!current(surface)) return;
+      if (!saved.result.feedback?.length && await send('analysis-unavailable')) {
+        await returnToMastery(surface,run);
+        return;
+      }
     }
     await returnToMastery(surface,run);
+  }
+  async function analysis(surface,run,send) {
+    const {view,root} = surface;
+    if (run.active?.id!==view.point) return;
+    if (run.active.returning) return returnToMastery(surface,run);
+    let active = run.active;
+    if (!active.retryFromAnalysis) {
+      let rows;
+      try { rows = Native.analysisRows(root); } catch {}
+      const next = rows && await send('analysis',{rows});
+      if (!next) {
+        analysisWaitingSince ??= Date.now();
+        if (Date.now()-analysisWaitingSince<8000) return;
+        if (await send('analysis-unavailable')) await returnToMastery(surface,run);
+        return;
+      }
+      analysisWaitingSince = undefined;
+      active = next.active;
+    }
+    if (active.returning) return returnToMastery(surface,run);
+    if (await paced('turn',surface,run) && await settle(surface,()=>actionable(Native.retryAnalysis(root))) &&
+      await navigate(()=>Native.retryAnalysis(root),surface,run,{phase:'exam',point:view.point,knowledge:view.knowledge,
+        note:'使用修订后答案重新答题',analysisTarget:view.point},undefined,false)) return;
+    if (current(surface) && await send('analysis-unavailable')) await returnToMastery(surface,run);
   }
   async function recoverResult(surface, run, expired = false) {
     const {active} = run;
@@ -446,7 +512,7 @@ function mount() {
         scopeReported = true;
         const href = location.href;
         const path = location.pathname;
-        call('login-resume',null,{returnHome:path==='/exam' || Study.resultPath.test(path)}).then(async next=>{
+        call('login-resume',null,{returnHome:['/exam','/examAnalysis'].includes(path) || Study.resultPath.test(path)}).then(async next=>{
           if (next?.home && location.href===href && Auth.savedHome(next.home,course)===next.home) location.assign(next.home);
           else await call('scope-lost',null);
         }).catch(()=>{scopeReported=false;});
@@ -468,7 +534,7 @@ function mount() {
       verifiedText = new Map();
       examLoadingSince = undefined;
     }
-    if (scope || phase === 'mastery' || phase === 'result') examScope = scope;
+    if (scope || ['mastery','result','analysis'].includes(phase)) examScope = scope;
     busy = true;
     let run;
     try {
@@ -511,13 +577,21 @@ function mount() {
               await returnToMastery(surface,run,step);
               return;
             }
+            if (navigation.analysisTarget && ['mastery','result','analysis'].includes(phase)) {
+              const id = navigation.analysisTarget;
+              navigation = undefined;
+              if (await call('analysis-unavailable',surface.view,{id,revision:run.revision}) && phase!=='mastery') {
+                await returnToMastery(surface,run);
+              }
+              return;
+            }
             throw Error('操作后未观察到预期状态（'+navigation.note+'）');
           }
           return;
         }
       }
       const send = (kind, fields) => current(surface) ? call(kind,surface.view,{revision:run.revision,...fields}) : null;
-      const steps = {mastery,exam,result,'pending-result':(surface,run)=>recoverResult(surface,run)};
+      const steps = {mastery,exam,result,analysis,'pending-result':(surface,run)=>recoverResult(surface,run)};
       await steps[surface.view.phase](surface, run, send);
     } catch (error) {
       nextPoll = Date.now()+1000;

@@ -78,7 +78,7 @@
       <div class="actions">
         <button id="mastery-scan" disabled>扫描熟练度</button>
         <button id="review-open" disabled>查看待纠错题目</button>
-        <button id="mastery-queue" disabled>将所选项加入纠错</button>
+        <button id="mastery-queue" disabled>检查所选项的历史解析</button>
       </div>
       <p id="mastery-audit-status" class="secondary" role="status"></p>
       <label class="check"><input id="mastery-only-low" type="checkbox" checked> 仅显示不足 100% 的知识点</label>
@@ -102,6 +102,19 @@
       <button id="auto-contribute" disabled>贡献答案</button>
     </div>
   </section>
+  <details>
+    <summary>社区纠错贡献设置</summary>
+    <form id="auto-correction-form">
+      <label class="check"><input id="auto-correction-enabled" type="checkbox"> 允许自动贡献错题纠正</label>
+      <p class="secondary">开启即确认有权公开分享当前课程的纠错指纹。纠错 PR 仍须维护者审核。</p>
+      <label class="field" for="auto-correction-account">GitHub 账号</label>
+      <input id="auto-correction-account" maxlength="39" autocomplete="off">
+      <label class="field" for="auto-correction-token">GitHub 提交令牌（仅本次浏览器会话）</label>
+      <input id="auto-correction-token" type="password" maxlength="268" autocomplete="off">
+      <button type="submit" id="auto-correction-save">保存设置</button>
+      <p id="auto-correction-status" role="status" class="secondary"></p>
+    </form>
+  </details>
 
   <dialog id="community-dialog" aria-labelledby="community-title">
     <form id="community-form">
