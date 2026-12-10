@@ -602,8 +602,8 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
         const exportPending = stage==='remaining' ? Object.values(batch.points).some(row=>row.issue?.questionIds.length) :
           batchWaiting({stage});
         next.batch = {...measured,stage,total:ids.length,round:batch.round+(stage==='remaining' ? 1 : 0),exportPending};
-        if (exportPending) next.state = 'waiting';
-        else if (stage==='remaining') next.note = '可自动处理项已结束，仍有知识点需要打开平台历史解析复核';
+        if (batchWaiting({stage})) next.state = 'waiting';
+        if (stage==='remaining' && !exportPending) next.note = '可自动处理项已结束，仍有知识点需要打开平台历史解析复核';
       }
     } else if (action === 'auto-heatmap' && phase === 'mastery' && nativePoint(point) && pending(run).includes(point) && msg.mastery===100) {
       const recovered = run.recovery[point].checkpoint;

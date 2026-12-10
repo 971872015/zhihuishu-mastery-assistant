@@ -9,9 +9,11 @@ const C = require('../extension/core');
 const Study = require('../extension/study');
 const Bank = require('../extension/bank');
 const Auth = require('../extension/auth-recovery');
+const Community = require('../extension/community');
+const MSAChatBatch = require('../extension/auto-batch');
 
 const source = readFileSync(join(__dirname,'../extension/auto-worker.js'),'utf8');
-const createWorker = vm.runInNewContext(source+'\ncreateAutoWorker',{MSAChatBatch:{},crypto});
+const createWorker = vm.runInNewContext(source+'\ncreateAutoWorker',{MSAChatBatch,crypto});
 
 function setup() {
   const course = 'fixture';
@@ -28,11 +30,14 @@ function setup() {
   const session = new Map([['owner:'+key,tabId],['auto-owner-tab:'+tabId,course]]);
   session.remove = async keys => { for (const key of keys) session.delete(key); };
   const writes = [];
+  local.get = async keys=>Array.isArray(keys) ? Object.fromEntries(keys.map(key=>[key,Map.prototype.get.call(local,key)])) :
+    Map.prototype.get.call(local,keys);
   const popup = 'chrome-extension://test/popup.html';
   const chrome = {runtime:{getURL:()=>popup},tabs:{get:async()=>({id:tabId,url:href}),sendMessage:async()=>null}};
-  const dispatch = createWorker({chrome,C,Study,Auth,Bank,local,session,read:async(area,key)=>area.get(key),
+  const dispatch = createWorker({chrome,C,Study,Auth,Bank,Community,local,session,read:async(area,key)=>area.get(key),
+    community:async()=>({entries:new Map()}),
     write:async(area,key,value)=>{writes.push(key);area.set(key,value);}});
-  const run = () => local.get(key);
+  const run = () => Map.prototype.get.call(local,key);
   const setRun = value=>local.set(key,value);
   const content = (kind,fields)=>{
     const message = {kind:'auto-'+kind,href,view,revision:initial.revision,...fields};
@@ -56,6 +61,20 @@ test('pausing while an unclicked submission is pending preserves answers and cle
   assert.strictEqual(run().active.answers,active.answers);
   assert.strictEqual(run().active.verified,active.verified);
   assert.equal(run().state,'paused');
+});
+
+test('a course with only unreadable historical results remains waiting without an export',async()=>{
+  const {course,run,setRun,content} = setup();
+  const href = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+course;
+  const id = 'native-123';
+  const point = {name:'Synthetic practice',questionIds:[],issue:{reason:'逐题反馈不可读',questionIds:[]}};
+  setRun({...run(),active:null,batch:{stage:'answer',round:2,points:{[id]:point}}});
+  const finished = await content('finish',{href,view:{course,phase:'mastery',allowed:true},ids:[id],eligible:[id],unknown:[]});
+  assert.equal(finished.state,'waiting');
+  assert.equal(finished.batch.stage,'remaining');
+  assert.equal(finished.batch.manualReview,1);
+  assert.equal(finished.batch.exportPending,false);
+  assert.match(finished.note,/历史解析/);
 });
 
 test('rescanning an unchanged page and rechecking its answers do not rewrite the course', async () => {
