@@ -42,9 +42,9 @@ async function withBrowser(loadedExtension, exercise, {reload=false} = {}) {
   let stderr = '';
   child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-2500);});
   child.on('error',error=>{stderr=error.message;});
-  let root;
+  let root,transport;
   try {
-    const transport = pipe(child);
+    transport = pipe(child);
     root = transport.root;
     log('browser',{product:(await root.send('Browser.getVersion')).product});
     const getWorker = excluded => wait(async()=>{
@@ -91,11 +91,14 @@ async function withBrowser(loadedExtension, exercise, {reload=false} = {}) {
       const {sessionId} = await root.send('Target.attachToTarget',{targetId:worker.targetId,flatten:true});
       return transport.scope(sessionId);
     };
-    return await exercise({root,profile,origin,open,popup,evaluate,wait,value,send,log,snapshot,connectWorker,mode});
+    const passes = await exercise({root,profile,origin,open,popup,evaluate,wait,value,send,log,snapshot,connectWorker,mode});
+    transport.finish();
+    return passes;
   } catch (error) {
     if (stderr) process.stderr.write(stderr);
     throw error;
   } finally {
+    try { transport?.finish(); } catch {} // Preserve the exercise's original error while shutting down.
     if (child.pid && child.exitCode === null && child.signalCode === null) {
       const exited = once(child,'exit');
       const timer = setTimeout(()=>child.kill(),3000);

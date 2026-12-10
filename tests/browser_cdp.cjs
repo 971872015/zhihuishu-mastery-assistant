@@ -4,6 +4,8 @@ function pipe(child) {
   let id = 0;
   let buffer = Buffer.alloc(0);
   let closed;
+  let closing = false;
+  let eventFailure;
   const pending = new Map();
   const events = new Map();
   const close = error => {
@@ -21,7 +23,14 @@ function pipe(child) {
       const data = JSON.parse(buffer.subarray(0,end).toString('utf8'));
       buffer = buffer.subarray(end+1);
       pending.get(data.id)?.(data);
-      events.get(JSON.stringify([data.sessionId,data.method]))?.(data.params);
+      const handler = events.get(JSON.stringify([data.sessionId,data.method]));
+      if (handler && !closing) {
+        Promise.resolve().then(()=>handler(data.params)).catch(error=>{
+          if (!closing || !/Session with given id not found|Target closed|Browser exited/.test(error.message)) {
+            eventFailure ??= error;
+          }
+        });
+      }
     }
   });
   const scope = sessionId => ({
@@ -39,7 +48,11 @@ function pipe(child) {
       child.stdio[3].write(JSON.stringify({id:call,method,params,sessionId})+'\0');
     })
   });
-  return {root:scope(), scope};
+  function finish() {
+    closing = true;
+    if (eventFailure) throw eventFailure;
+  }
+  return {root:scope(), scope,finish};
 }
 async function evaluate(client, expression) {
   const out = await client.send('Runtime.evaluate', {expression,awaitPromise:true,returnByValue:true});
