@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const C = require('../extension/core');
 const F = require('./fixture');
+const Community = require('../extension/community');
 
 async function openFixture({open,popup,evaluate,wait,value}, {points,group,courseId,controls=false,timed=false}) {
   const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+courseId;
@@ -263,7 +264,11 @@ module.exports = async args => {
     {before:badAnswer.answers,after:correct[badQuestion.id]});
   assert.equal((await value('auto-mastery-scan',props)).counts.mastered,7);
   assert.equal((await trace()).filter(row=>row.type==='submit' && row.id===last.name).length,2);
-  log('mastery_correction_pass',{before:80,after:100,feedbackMatched:true,historyPreserved:true,background:true});
+  const contribution = await value('auto-contribute',{...props,rights:true});
+  assert.deepEqual(contribution.entries.find(row=>row.question===badQuestion.id),
+    await Community.fingerprint(badQuestion.id,points.at(-1).question,correct[badQuestion.id]));
+  log('mastery_correction_pass',{before:80,after:100,feedbackMatched:true,historyPreserved:true,background:true,
+    correctedContribution:true});
   return 1;
 };
 module.exports.openFixture = openFixture;
