@@ -79,7 +79,8 @@ function showAuto(value) {
   $('auto-consent').disabled = !ready || occupied || pendingAction;
   $('auto-batch-start').disabled = pendingAction || !ready || !checked || occupied || Boolean(run?.active?.intent) ||
     Boolean(batch && stage!=='done') || phase!=='mastery' || state==='running';
-  $('auto-start').disabled = pendingAction || !ready || occupied || !checked || (state==='complete' && phase!=='analysis') ||
+  $('auto-start').disabled = pendingAction || !ready || occupied || !checked ||
+    (state==='complete' && !['analysis','result'].includes(phase)) ||
     (owned && ['running','login'].includes(state)) || state==='idle';
   $('auto-start').classList.toggle('primary',state==='paused' || state==='stopped');
   $('auto-pause').disabled = pendingAction || occupied || !['running','waiting','login'].includes(state);

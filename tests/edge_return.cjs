@@ -336,7 +336,8 @@ module.exports.verifyAnalysis = async args=>{
     const pointId = 'native-'+[...Buffer.from(group[0].id)].reduce((hash,byte)=>
       BigInt.asUintN(64,(hash^BigInt(byte))*0x100000001b3n),0xcbf29ce484222325n).toString(16);
     const answers = Object.fromEntries(group.map((row,i)=>[questionIds[i],indices.includes(i)?wrong(row):row.answers]));
-    const state = {state:'paused',revision:1,active:null,done:{},batch:{id:courseId,stage:'answer',round:1,total:1,
+    const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+courseId;
+    const state = {state:'paused',revision:1,active:null,done:{},home,batch:{id:courseId,stage:'answer',round:1,total:1,
       points:{[pointId]:{name:group[0].id,questionIds}},questions,answers:{[pointId]:answers}}};
     const storage = {[key]:state};
     if (score===80) storage['community-cache-v1'] = {source:bankSource,version:7,
@@ -345,6 +346,11 @@ module.exports.verifyAnalysis = async args=>{
     if (score===80) {
       await evaluate(worker,'communityLoad = null');
       assert.equal((await value('community-status')).version,7);
+    }
+    if (partial) {
+      const chosen = group.map((row,i)=>indices.includes(i)?wrong(row):row.answers);
+      await evaluate(tab,'window.msaResult('+JSON.stringify(group[0].id)+',1,'+JSON.stringify(chosen)+')');
+      await wait(async()=>(await value('auto-ui',props)).phase==='result');
     }
     const cover = await open('about:blank');
     await cover.activate();
@@ -371,6 +377,7 @@ module.exports.verifyAnalysis = async args=>{
       const corrected = {...invalid,points:[{pointId,answers:[{questionId:questionIds[4],answers:group[4].answers}]}]};
       await value('auto-import',{...props,raw:JSON.stringify(corrected)});
       await wait(async()=>(await read()).done[pointId]?.mastery===100,40000);
+      assert.deepEqual((await trace()).filter(row=>row.type==='submit').map(row=>row.correct),[5]);
     } else {
       assert.equal(after.done[pointId].mastery,100);
       assert.equal(events.filter(row=>row.type==='retry' && row.hidden).length,1);

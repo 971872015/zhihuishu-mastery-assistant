@@ -51,7 +51,8 @@ function questions(surface, batch = false) {
   return {rows:result,total,paged:fields.length!==total};
 }
 
-const validScore = ({correct,total}, expected) => total===expected && Number.isInteger(correct) && correct>=0 && correct<=total;
+const validScore = ({correct,total}, expected) => Number.isInteger(total) && total>0 && total===expected &&
+  Number.isInteger(correct) && correct>=0 && correct<=total;
 function validMasteryCards({list,total}) {
   const ids = list.map(card=>card.id);
   return ids.length>0 && ids.length<=2000 && ids.length===total && new Set(ids).size===ids.length && ids.every(id=>idPattern.test(id));
@@ -72,7 +73,7 @@ function reached(surface, target) {
     }
     if (phase === 'result') {
       const score = Native.result(surface.root);
-      return validScore(score,target.total ?? score.total) && score.total>0;
+      return validScore(score,target.total ?? score.total);
     }
     if (phase==='analysis') return !surface.view.loading && Boolean(Native.analysisRows(surface.root));
     if (phase==='mastery') return !surface.view.loading && validMasteryCards(Native.cards(surface.root));
@@ -418,7 +419,7 @@ function mount() {
           await navigate(control,surface,run,{phase:'analysis',point:view.point,knowledge:view.knowledge,
             note:'查看作答记录与解析',analysisTarget:view.point},undefined,false)) return;
       if (!current(surface)) return;
-      if (!saved.result.feedback?.length && await send('analysis-unavailable')) {
+      if (saved.result.correct!==0 && !saved.result.feedback?.length && await send('analysis-unavailable')) {
         await returnToMastery(surface,run);
         return;
       }

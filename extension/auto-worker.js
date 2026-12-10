@@ -348,9 +348,17 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     const points = {...batch.points};
     const history = Object.values(run.previousResults || {}).reverse();
     for (const [id,point] of Object.entries(points)) {
-      if (!point.review?.length || !point.issue || point.failed) continue;
+      if (!point.review?.length || !point.issue || point.validation) continue;
       const prior = history.find(row=>row.id===id && row.result);
-      if (prior) points[id] = {...point,failed:await correctionInfo(prior)};
+      const failed = point.failed || (prior && await correctionInfo(prior));
+      if (!failed) continue;
+      const {correct,total} = failed.score;
+      const wrong = Object.entries(failed.feedback || {}).filter(([qid,row])=>row.expected &&
+        failed.answers[qid] && !Bank.sameAnswers(row.expected,failed.answers[qid])).map(([qid])=>qid);
+      if (correct>0 && wrong.length!==total-correct) {
+        points[id] = {...point,failed,legacyIssue:point.legacyIssue || point.issue,review:[],
+          issue:{reason:'旧结果只记录了总分，需读取平台历史解析',questionIds:[]}};
+      } else points[id] = {...point,failed};
     }
     return {...batch,points};
   }
@@ -452,22 +460,24 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
         throw Error(view?.blocked || '该页面未同时确认非计分及允许自动化');
       }
       if (run.state==='login' && view.phase!=='mastery') throw Error('请返回热力图恢复登录前的断点');
+      const historicalPage = view.phase==='analysis' || (view.phase==='result' && !run.active?.intent);
       let nextBatch = batch;
       if (action === 'auto-batch-start' || !batch) {
         if (view.phase!=='mastery' || run.active?.intent) throw Error('请从掌握度热力图开始扫描');
         if (batch && batch.stage!=='done') throw Error('已有未结束的批次，请使用开始或继续');
         nextBatch = Chat.create();
-      } else if (view.phase==='analysis') {
+      } else if (historicalPage) {
         nextBatch = {...batch,stage:'answer',exportPending:false};
       } else if (batch.stage === 'done' || run.state === 'complete') {
         throw Error('当前练习已完成，可重新扫描');
       } else if (batchWaiting(batch) && !run.active?.intent) {
         if (view.phase !== 'mastery') throw Error('请返回热力图接续本批次');
-        nextBatch = await refreshWaiting(batch);
+        nextBatch = await refreshWaiting(await reviewBatch(run));
       }
       let active = run.active;
       let resumeAfterAnalysis = run.resumeAfterAnalysis;
-      if (view.phase==='analysis' && (active?.id!==view.point || (!active?.intent && !active?.retryFromAnalysis && !active?.returning && !active?.historical))) {
+      if (historicalPage && (active?.id!==view.point ||
+          (!active?.intent && !active?.retryFromAnalysis && !active?.returning && !active?.historical))) {
         if (active && active.id!==view.point) resumeAfterAnalysis = active;
         active = {...newPoint(view.point),name:view.name,knowledge:view.knowledge,historical:true,historyUrl:tab.url};
       }
@@ -677,8 +687,9 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
         const failed = await correctionInfo(active);
         const known = Object.entries(failed.feedback).filter(([id,row])=>
           failed.answers[id] && !Bank.sameAnswers(failed.answers[id],row.expected));
-        const exact = known.length>0 && known.length===total-correct;
-        const questionIds = exact ? known.map(([id])=>id) : [];
+        const allWrong = correct===0 && coverage(active) && Object.keys(failed.answers).length===total;
+        const exact = allWrong || (known.length>0 && known.length===total-correct);
+        const questionIds = allWrong ? Object.keys(failed.answers) : exact ? known.map(([id])=>id) : [];
         const queued = defer(logged.batch,point,'提交后仅答对 '+correct+'/'+total+'，未取得可确认的逐题反馈',questionIds,exact);
         queued.points[point].failed = failed;
         if (exact) {
