@@ -88,6 +88,7 @@ function exam(id){
   main.querySelector('img').onclick=()=>{trace({type:'exam-close',id});history.back();};
   main.querySelector('.submit').onclick=()=>{
     const selected=fields.map(field=>[...field.querySelectorAll('input:checked')].map(x=>x.value).sort());
+    if(enableAnalysis==='paged' && !retryCount[id]) selected[0]=[];
     const correct=fields.filter((field,i)=>JSON.stringify(selected[i])===
       JSON.stringify(practice[i].answers.slice().sort())).length;
     trace({type:'submit',id,correct});
@@ -134,12 +135,11 @@ function renderAnalysis(id) {
   const practice=id===extra.id ? [extra,...group.slice(1)] : group;
   const selected=scores[id].selected;
   const states=[];
-  main.innerHTML='<div class="header"><div class="left"><span class="nodename">'+id+'</span></div>'+
-    '<div class="right"><div class="submit"><span>重新答题</span></div></div></div><div class="left-box">'+
-    practice.map(({question:q,answers},i)=>{
+  const questions=practice.map(({question:q,answers},i)=>{
       const type={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
       const correct=JSON.stringify(answers.slice().sort())===JSON.stringify(selected[i]);
-      states.push(correct?'green':'red');
+      const unanswered=!selected[i].length;
+      states.push(unanswered?'':correct?'green':'red');
       const label=q.type==='multi'?'checkbox':'radio';
       const expected=q.options.filter(o=>answers.includes(o.text)).map(o=>q.type==='judge'?o.text:o.key).join('、');
       return '<div class="exam-item"><div class="question-item"><div class="quest-type">'+type+'</div><div class="quest-title">'+
@@ -147,11 +147,24 @@ function renderAnalysis(id) {
         q.options.map(o=>'<label class="el-'+label+' is-disabled '+(selected[i].includes(o.text)?'is-checked':'')+'">'+
           '<span class="el-'+label+'__label"><span>'+(q.type==='judge'?'':o.key+'.')+'</span>'+
           '<span class="preStyle">'+o.text+'</span></span></label>').join('')+
-        '<div class="question-result '+(correct?'':'error')+'"><p>'+(correct?'回答正确':'回答错误')+'</p></div>'+
+        '<div class="question-result '+(correct||unanswered?'':'error')+'"><p>'+(unanswered?'未作答':correct?'回答正确':'回答错误')+'</p></div>'+
         '<div class="analysis"><p class="html-v-analysis">'+(i===4 && enableAnalysis==='partial'?'此题需要人工复核。':'正确答案：'+expected+'。')+
         '</p></div></div></div>';
-    }).join('')+'</div><aside class="answer-card"><div class="list">'+states.map((state,i)=>
+    });
+  const paged=enableAnalysis==='paged';
+  main.innerHTML='<div class="header"><div class="left"><span class="nodename">'+id+'</span></div>'+
+    '<div class="right"><div class="submit"><span>重新答题</span></div></div></div><div class="left-box">'+
+    (paged?questions[0]:questions.join(''))+'</div><aside class="answer-card"><div class="list">'+states.map((state,i)=>
       '<div class="item '+state+'">'+(i+1)+'</div>').join('')+'</div></aside>';
+  if(paged) {
+    const shown=new Set([0]);
+    main.querySelectorAll('.answer-card .item').forEach((node,i)=>node.onclick=()=>{
+      if(shown.has(i)) return;
+      shown.add(i);
+      trace({type:'analysis-load',index:i+1,hidden:document.hidden});
+      setTimeout(()=>main.querySelector('.left-box').insertAdjacentHTML('beforeend',questions[i]),65);
+    });
+  }
   main.querySelector('.submit').onclick=()=>{
     trace({type:'retry',id,hidden:document.hidden});
     retryCount[id]=(retryCount[id]||0)+1;
@@ -260,52 +273,40 @@ module.exports = async args => {
   assert.equal(atFallback.active.result.mastery,100);
   assert.equal(atFallback.active.result.correct,5);
   assert.equal(atFallback.done[third.id],undefined);
+  const backgroundCover = await open('about:blank');
+  await backgroundCover.activate();
+  await wait(()=>evaluate(tab,'document.hidden'));
   const end=await wait(async()=>{
     const run=await storage();
     if(run.state==='paused') throw Error(run.note);
-    return run.batch.stage==='remaining' && run;
+    return run.state==='complete' && run;
   },70000).catch(async error=>{throw Error(error.message+' '+JSON.stringify({run:(await read()).note,trace:(await trace()).slice(-15)}));});
-  assert.equal(Object.keys(end.done).length,6);
+  assert.equal(Object.keys(end.done).length,7);
   assert.equal(end.done[first.id].correct,5);
   assert.equal(end.done[first.id].intent,'prior-recorded-submit');
   assert.ok(Object.values(end.done).every(row=>row.mastery===100 && row.result.mastery===100));
   const last=data.points.find(point=>point.name===points[6].id);
-  assert.match(end.batch.points[last.id].issue.reason,/仅答对 4\/5/);
+  assert.equal(end.batch.points[last.id].issue,undefined);
+  assert.ok(Object.values(end.previousResults).some(row=>row.id===last.id && row.result.correct===4 && row.result.mastery===80));
   const after=(await trace()).slice(scanned.length);
-  assert.deepEqual(after.filter(row=>row.type==='submit').map(row=>row.id),points.slice(1).map(point=>point.id));
+  assert.deepEqual(after.filter(row=>row.type==='submit').map(row=>row.id),[...points.slice(1),points.at(-1)].map(point=>point.id));
   assert.ok(!after.some(row=>row.type==='arrow' && row.id===first.name));
   assert.ok(after.some(row=>row.type==='arrow' && row.id===third.name));
   assert.ok(after.some(row=>row.type==='load' && row.path==='/study/mastery'));
   assert.ok(after.some(row=>row.type==='history' && row.path==='/study/mastery'));
   for (const [index,row] of after.entries()) if (row.type==='open') assert.equal(after[index-1]?.type,'ready');
   assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
-  await wait(()=>fs.existsSync(path.join(downloads,'remaining-questions.json')));
-  log('msa006_return_pass',{nativeExamClose:7,resumeFromResult:true,consecutiveFullLoops:5,mastered:6,
+  assert.equal(fs.existsSync(path.join(downloads,'remaining-questions.json')),false);
+  log('msa006_return_pass',{nativeExamClose:7,resumeFromResult:true,consecutiveFullLoops:5,mastered:7,
     nativeArrow:true,browserBack:true,savedHeatmapFallback:true,resultCommittedBeforeReturn:true,waitedForHeatmapCards:true,
-    lowScoreExported:true,duplicateSubmissions:0});
+    lowScoreCorrectedLocally:true,duplicateSubmissions:0});
   const audit = await value('auto-mastery-scan',props);
-  assert.equal(audit.counts.mastered,6);
-  assert.equal(audit.counts.partial,1);
-  assert.equal(audit.points.find(row=>row.id===last.id).mastery,80);
-  const review = await value('auto-export',props);
-  assert.deepEqual(review.points[0].questionIds,[badQuestion.id]);
-  assert.deepEqual(review.feedback[0].questions[0].expected,correct[badQuestion.id]);
-  const file = {schema:review.schema,courseId:review.courseId,batchId:review.batchId,round:review.round,
-    points:[{pointId:last.id,answers:[{questionId:badQuestion.id,answers:correct[badQuestion.id]}]}]};
-  const other = await open('about:blank');
-  await other.activate();
-  await wait(()=>evaluate(tab,'document.hidden'));
-  await value('auto-import',{...props,raw:JSON.stringify(file)});
-  const corrected=await wait(async()=>{
-    const state=await storage();
-    if(state.state==='paused') throw Error(state.note);
-    return state.state==='complete' && state;
-  },35000);
-  assert.equal(corrected.done[last.id].result.correct,5);
-  assert.equal(corrected.done[last.id].mastery,100);
-  assert.deepEqual(corrected.batch.revisions[last.id][0].changes[badQuestion.id],
-    {before:badAnswer.answers,after:correct[badQuestion.id]});
-  assert.equal((await value('auto-mastery-scan',props)).counts.mastered,7);
+  assert.equal(audit.counts.mastered,7);
+  assert.equal(audit.counts.partial,0);
+  assert.equal(audit.points.find(row=>row.id===last.id).mastery,100);
+  assert.equal(end.done[last.id].result.correct,5);
+  assert.deepEqual(end.batch.revisions[last.id][0].changes[badQuestion.id],
+    {before:badAnswer.answers,after:correct[badQuestion.id],source:'platform',method:'explicit'});
   assert.equal((await trace()).filter(row=>row.type==='submit' && row.id===last.name).length,2);
   const contribution = await value('auto-contribute',{...props,rights:true});
   assert.deepEqual(contribution.entries.find(row=>row.question===badQuestion.id),
@@ -332,12 +333,14 @@ module.exports.verifyAnalysis = async args=>{
     const wrongCommunity = await Community.fingerprint(questionIds[4],group[4].question,wrong(group[4]));
     const courseId = 'msa-analysis-'+score;
     const key = 'auto-v2:course:'+courseId;
-    const {tab,props,read,trace} = await openFixture(args,{points:[group[0]],group,courseId,analysis:partial?'partial':true});
+    const {tab,props,read,trace} = await openFixture(args,{points:[group[0]],group,courseId,
+      analysis:partial?'partial':score===60?'paged':true});
     const pointId = 'native-'+[...Buffer.from(group[0].id)].reduce((hash,byte)=>
       BigInt.asUintN(64,(hash^BigInt(byte))*0x100000001b3n),0xcbf29ce484222325n).toString(16);
     const answers = Object.fromEntries(group.map((row,i)=>[questionIds[i],indices.includes(i)?wrong(row):row.answers]));
     const home = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+courseId;
-    const state = {state:'paused',revision:1,active:null,done:{},home,batch:{id:courseId,stage:'answer',round:1,total:1,
+    const state = {state:partial?'waiting':'paused',revision:1,active:null,done:{},home,
+      batch:{id:courseId,stage:partial?'remaining':'answer',round:1,total:1,
       points:{[pointId]:{name:group[0].id,questionIds}},questions,answers:{[pointId]:answers}}};
     const storage = {[key]:state};
     if (score===80) storage['community-cache-v1'] = {source:bankSource,version:7,
@@ -353,14 +356,26 @@ module.exports.verifyAnalysis = async args=>{
       await wait(async()=>(await value('auto-ui',props)).phase==='result');
     }
     const cover = await open('about:blank');
-    await cover.activate();
+    if (partial) {
+      await tab.activate();
+      await wait(()=>evaluate(popup,'refresh().then(()=>autoStatus?.phase==="result" && autoStatus?.canStart)'));
+      assert.equal(await evaluate(popup,'document.querySelector("#auto-start").disabled'),true);
+      await evaluate(popup,'document.querySelector("#auto-consent").click()');
+      await wait(()=>evaluate(popup,'!document.querySelector("#auto-start").disabled'));
+      assert.equal((await value('auto-ui',props)).courseAuthorized,true);
+      await evaluate(popup,'document.querySelector("#auto-start").click()');
+      await cover.activate();
+    } else {
+      await cover.activate();
+      await value('auto-start',props);
+    }
     await wait(()=>evaluate(tab,'document.hidden'));
-    await value('auto-start',props);
     const after = await wait(async()=>{
       const run = await read();
       if (run.state==='paused') throw Error(run.note);
       if (!partial && run.state==='waiting') throw Error(JSON.stringify({note:run.note,events:await trace()}));
-      return run.state===(partial?'waiting':'complete') && run;
+      return run.state===(partial?'waiting':'complete') &&
+        (!partial || (await trace()).some(row=>row.type==='analysis')) && run;
     },45000).catch(async error=>{
       const run = await read();
       throw Error(JSON.stringify({error:error.message,score,state:run.state,note:run.note,events:await trace()}));
@@ -383,7 +398,7 @@ module.exports.verifyAnalysis = async args=>{
       assert.equal(events.filter(row=>row.type==='retry' && row.hidden).length,1);
       assert.deepEqual(events.filter(row=>row.type==='submit').map(row=>row.correct),[score/20,5]);
     }
-    const saved = await evaluate(popup,'chrome.storage.local.get('+JSON.stringify([key,'correction-queue-v1'])+')');
+    const saved = await evaluate(popup,'chrome.storage.local.get('+JSON.stringify([key,'correction-queue-v1','rejected-answers-v1'])+')');
     const validation = saved[key].batch.points[pointId].validation;
     for (const [i,id] of questionIds.entries()) {
       assert.equal(validation[id].state,indices.includes(i)?'corrected':'correct');
@@ -400,7 +415,14 @@ module.exports.verifyAnalysis = async args=>{
       assert.deepEqual(Object.keys(entry.data).sort(),
         ['catalogVersion','previousAnswer','question','replacement','schema','verification']);
     }
-    log('analysis_pass',{score,corrected:100,background:true,unresolvedExport:partial?1:0,sharingOff:score===80});
+    if (score===60) {
+      assert.deepEqual(events.filter(row=>row.type==='analysis-load').map(row=>row.index),[2,3,4,5]);
+      assert.equal(saved['rejected-answers-v1'][questionIds[0]],undefined);
+      assert.equal(saved[key].batch.points[pointId].failed.feedback[questionIds[0]].status,'unanswered');
+    }
+    log('analysis_pass',{score,corrected:100,background:true,unresolvedExport:partial?1:0,sharingOff:score===80,
+      ...(score===60 ? {lazyAnalysisPages:4,blankWasNotRejected:true} : {}),
+      ...(partial ? {popupStart:true,authorizedAfterNavigation:true} : {})});
   }
   return cases.length;
 };

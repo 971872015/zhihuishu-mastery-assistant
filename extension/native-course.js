@@ -58,17 +58,21 @@ function inspect(course) {
   }
   if (onResult) {
     const panel = resultPanel(root);
-    const title = C.norm(panel?.querySelector('.backup-title')?.innerText);
+    const titles = [...root.querySelectorAll('.backup-title')].filter(rendered);
+    const title = C.norm(titles.length===1 ? titles[0].textContent : '');
     const mismatch = Boolean(title && title!==name);
+    const labels = C.lines(text);
+    const recognizable = title===name && (panel ||
+      (labels.includes('总题数') && labels.includes('已答对') && labels.includes('掌握度')));
     return {root,native:true,offline:false,view:{course,point,name,knowledge,
-      phase:panel && title===name ? 'result' : 'pending-result',allowed:!blocked && !mismatch,
+      phase:recognizable ? 'result' : 'pending-result',loading:!recognizable,allowed:!blocked && !mismatch,
       blocked:blocked || (mismatch ? '结果页知识点与课程导航记录不一致' : null)}};
   }
   const liveForm = root.querySelector('.exam-item') && root.querySelector('.answer-card');
   const state = liveForm ? 'exam' : C.state(text);
   const resultHeading = !liveForm && C.lines(text).some(line=>/^(?:测试|练习|答题)结果$/.test(line));
   const phase = liveForm ? 'exam' : state==='result' || state==='review' || resultHeading ? 'result' : 'pending-result';
-  return {root,native:true,offline:false,view:{course,phase,point,name,knowledge,allowed:!blocked,blocked}};
+  return {root,native:true,offline:false,view:{course,phase,point,name,knowledge,loading:phase==='pending-result',allowed:!blocked,blocked}};
 }
 function cards(root) {
   const summaries = new Map();
@@ -122,21 +126,18 @@ const analysisLabels = ['查看作答记录与解析','查看答题记录与解�
 const openAnalysis = root => labelled(resultPanel(root) || root,analysisLabels);
 const pointAnalysis = card => labelled(card?.panel,[...analysisLabels,'查看作答记录','查看答题记录']);
 const retryAnalysis = root => labelled(root.querySelector('.header .right'),['重新答题']);
-function analysisRows(root) {
+function analysisSnapshot(root) {
   const fields = [...root.querySelectorAll('.left-box .exam-item .question-item')].filter(rendered);
   const card = answerCard(root);
-  if (!fields.length || fields.length!==card.length || fields.length>50) return null;
+  if (card.length>50) return null;
   const types = {'单选题':'single','多选题':'multi','判断题':'judge'};
-  const rows = fields.map((field,i)=>{
+  const rows = fields.map(field=>{
     const index = Number(C.norm(field.querySelector('.option-index')?.textContent).match(/^(\d+)[、.]?$/)?.[1]);
     const stem = C.norm(field.querySelector('.option-name')?.textContent);
     const type = types[C.norm(field.querySelector('.quest-type')?.textContent)];
     const result = field.querySelector('.question-result');
     const message = C.norm(result?.querySelector('p')?.textContent);
-    const status = message.startsWith('回答正确') ? 'correct' : message.startsWith('回答错误') ? 'wrong' :
-      /^(?:未作答|没有作答)/.test(message) ? 'unanswered' : null;
-    if (index!==i+1 || !stem || !type || !status || (status==='correct')!==card[i].classList.contains('green') ||
-        (status==='wrong')!==card[i].classList.contains('red')) return null;
+    if (!Number.isInteger(index) || index<1 || index>card.length || !stem || !type) return null;
     const labels = [...field.querySelectorAll('label.el-radio,label.el-checkbox')];
     const options = labels.map(label=>{
       const caption = label.querySelector('.el-radio__label,.el-checkbox__label');
@@ -146,10 +147,25 @@ function analysisRows(root) {
     });
     if (options.length<2 || options.length>8 || options.some(row=>!row.key || !row.text) ||
         new Set(options.map(row=>row.key)).size!==options.length || new Set(options.map(row=>row.text)).size!==options.length) return null;
-    const answers = options.filter((_,j)=>labels[j].classList.contains('is-checked')).map(row=>row.text);
-    if (status==='unanswered' ? answers.length!==0 : !C.valid({type,options},answers)) return null;
+    const selections = labels.map(label=>{
+      const input = label.querySelector('input[type=radio],input[type=checkbox]');
+      return input ? selected(input) : label.classList.contains('is-checked');
+    });
+    if (selections.includes(null)) return null;
+    const answers = options.filter((_,j)=>selections[j]).map(row=>row.text);
+    const green = card[index-1].classList.contains('green');
+    const red = card[index-1].classList.contains('red');
+    if (green && red) return null;
+    const positive = /^(?:回答正确|答对)/.test(message);
+    const negative = /^(?:回答错误|答错)/.test(message);
+    const blank = /^(?:未作答|尚未作答|没有作答|未回答)/.test(message);
+    const valid = C.valid({type,options},answers);
+    const status = green && positive && valid ? 'correct' : red && negative && valid ? 'wrong' :
+      !green && !answers.length && (blank || !red && !message &&
+        labels.every(label=>label.matches('.is-disabled') || label.querySelector('input:disabled'))) ? 'unanswered' : null;
+    if (!status) return null;
     const question = {stem,type,options};
-    const explanation = C.norm(field.querySelector('.html-v-analysis')?.textContent).slice(0,2000);
+    const explanation = field.querySelector('.html-v-analysis')?.textContent.trim() || '';
     const explicit = C.lines(field.innerText).map(line=>line.match(/^(?:正确答案|参考答案)\s*:\s*(.+)$/)?.[1]).filter(Boolean);
     const marked = labels.flatMap((label,j)=>label.classList.contains('is-correct') ||
       label.getAttribute('data-correct')==='true' ? [options[j].text] : []);
@@ -163,10 +179,20 @@ function analysisRows(root) {
     const expected = references.length>1 ? null : marked.length ?
       ((!stated || marked.length===stated.length && marked.every(x=>stated.includes(x))) ? C.valid(question,marked) : null) :
       stated || exact || null;
-    return {question,answers,status,expected,explanation};
-  });
-  const keys = rows.filter(Boolean).map(({question})=>C.key(question));
-  return rows.every(Boolean) && new Set(keys).size===rows.length ? rows : null;
+    return {index,question,answers,status,expected,explanation};
+  }).filter(Boolean);
+  if (new Set(rows.map(row=>row.index)).size!==rows.length) return null;
+  return {total:card.length,rows};
+}
+function revealAnalysis(root, index) {
+  const current = answerCard(root)[index-1];
+  if (!shown(current)) return false;
+  current.scrollIntoView({block:'nearest',inline:'nearest'});
+  current.click();
+  const next = [...root.querySelectorAll('.left-box .exam-item .option-index')].find(item=>
+    Number(C.norm(item.textContent).match(/^\d+/)?.[0])===index);
+  (next || root.querySelector('.left-box .exam-item:last-child'))?.scrollIntoView({block:'end',inline:'nearest'});
+  return true;
 }
 function revealPoint(card) {
   if (!shown(card?.trigger)) return false;
@@ -254,10 +280,13 @@ function selected(input) {
 const questionText = field => C.norm(field.textContent);
 function completeCard(root, active, verifiedText) {
   const fields=[...root.querySelectorAll('.left-box .exam-item')];
-  return fields.length===active.total && fields.every((field,index)=>{
+  const card = answerCard(root);
+  return fields.length===active.total && card.length===active.total && fields.every((field,index)=>{
     const scanned=active.scanned[index+1];
     if (!scanned || verifiedText.get(index+1)!==questionText(field)) return false;
-    const expected=active.answers[scanned.key]?.answers;
+    const expected=C.valid(scanned.question,active.answers[scanned.key]?.answers);
+    if (card[index].matches('.unanswered,[data-status=unanswered]') ||
+        /未作答|尚未作答/.test(card[index].getAttribute('aria-label') || '')) return false;
     const inputs = [...field.querySelectorAll('input[type=radio],input[type=checkbox]')];
     const options = inputs.map(input=>({text:optionText(input.closest('label'),scanned.question.type),state:selected(input)}));
     return Boolean(expected && options.length===scanned.question.options.length &&
@@ -301,5 +330,5 @@ function feedback(root) {
   }).slice(0,50);
 }
 globalThis.MSANativeCourse={inspect,restriction,cards,pointButton,revealPoint,form,button,incomplete,masteryBack,historyReturns,
-  selected,questionText,completeCard,result,feedback,openAnalysis,pointAnalysis,retryAnalysis,analysisRows};
+  selected,questionText,completeCard,result,feedback,openAnalysis,pointAnalysis,retryAnalysis,analysisSnapshot,revealAnalysis};
 })();

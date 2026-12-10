@@ -9,11 +9,13 @@ const C = require('../extension/core');
 const Study = require('../extension/study');
 const Bank = require('../extension/bank');
 const Auth = require('../extension/auth-recovery');
+const { createHash } = require('node:crypto');
 const Community = require('../extension/community');
 const MSAChatBatch = require('../extension/auto-batch');
+const MSAAnalysisInference = require('../extension/analysis-inference');
 
 const source = readFileSync(join(__dirname,'../extension/auto-worker.js'),'utf8');
-const createWorker = vm.runInNewContext(source+'\ncreateAutoWorker',{MSAChatBatch,crypto});
+const createWorker = vm.runInNewContext(source+'\ncreateAutoWorker',{MSAChatBatch,MSAAnalysisInference,crypto,URLSearchParams});
 
 function setup() {
   const course = 'fixture';
@@ -28,14 +30,17 @@ function setup() {
   const initial = {state:'running',revision:5,active,batch:{stage:'answer',points:{}},done:{}};
   const local = new Map([[key,initial]]);
   const session = new Map([['owner:'+key,tabId],['auto-owner-tab:'+tabId,course]]);
+  session.set = async obj => { for (const [key,value] of Object.entries(obj)) Map.prototype.set.call(session,key,value); };
   session.remove = async keys => { for (const key of keys) session.delete(key); };
   const writes = [];
   local.get = async keys=>Array.isArray(keys) ? Object.fromEntries(keys.map(key=>[key,Map.prototype.get.call(local,key)])) :
     Map.prototype.get.call(local,keys);
   const popup = 'chrome-extension://test/popup.html';
-  const chrome = {runtime:{getURL:()=>popup},tabs:{get:async()=>({id:tabId,url:href}),sendMessage:async()=>null}};
+  let currentPage = {href,view};
+  const chrome = {runtime:{getURL:()=>popup},tabs:{get:async()=>({id:tabId,url:currentPage.href}),
+    sendMessage:async (id,message)=>message.kind==='auto-probe' ? currentPage.view : null}};
   const dispatch = createWorker({chrome,C,Study,Auth,Bank,Community,local,session,read:async(area,key)=>area.get(key),
-    community:async()=>({entries:new Map()}),
+    community:async()=>({entries:new Map()}),speed:async()=>({rate:1,revision:0}),
     write:async(area,key,value)=>{writes.push(key);area.set(key,value);}});
   const run = () => Map.prototype.get.call(local,key);
   const setRun = value=>local.set(key,value);
@@ -44,8 +49,9 @@ function setup() {
     const url = message.href;
     return dispatch(message,{url,tab:{id:tabId,url},frameId:0});
   };
-  const control = kind=>dispatch({kind:'auto-'+kind,tabId},{url:popup});
-  return {active,question,questionKey,writes,run,setRun,content,control,course};
+  const control = (kind,fields)=>dispatch({kind:'auto-'+kind,tabId,...fields},{url:popup});
+  const setPage = (href,view)=>{currentPage={href,view};};
+  return {active,question,questionKey,writes,run,setRun,content,control,course,setPage,session};
 }
 
 test('pausing while an unclicked submission is pending preserves answers and clears only its exact intent', async () => {
@@ -75,6 +81,74 @@ test('a course with only unreadable historical results remains waiting without a
   assert.equal(finished.batch.manualReview,1);
   assert.equal(finished.batch.exportPending,false);
   assert.match(finished.note,/历史解析/);
+});
+
+test('saved platform feedback resolves known choices and exports only what remains private and ambiguous',async()=>{
+  const {course,run,setRun,control,setPage} = setup();
+  const href = 'https://studywisdomh5.zhihuishu.com/study/mastery?recruitAndCourseId='+course;
+  setPage(href,{course,phase:'mastery',allowed:true});
+  const pointA = 'native-111',pointB = 'native-222';
+  const options = ['违反安全规定','遵守操作规程','立即重启设备','修改日志记录'].map(text=>({text}));
+  const known = {stem:'应如何操作？',type:'single',options};
+  const unresolved = {...known,stem:'另一种情况如何处理？'};
+  const ids = [known,unresolved].map(q=>createHash('sha256').update(C.key(q)).digest('hex'));
+  const point = (id,explanation)=>({name:'Synthetic review',issue:{reason:'待复核',questionIds:[id]},review:[id],questionIds:[id],
+    failed:{score:{correct:4,total:5,mastery:80,url:'https://example.test/private'},
+      answers:{[id]:['违反安全规定']},feedback:{[id]:{status:'wrong',explanation,rejectedAnswers:[['修改日志记录']]}}}});
+  setRun({...run(),courseAuthorized:true,active:null,state:'waiting',
+    batch:{id:'batch',stage:'remaining',round:5,points:{
+      [pointA]:point(ids[0],'遵守操作规程。'),[pointB]:point(ids[1],'本次解释没有给出适用措施。')
+    },questions:{[ids[0]]:known,[ids[1]]:unresolved},answers:{}}});
+  const file = await control('export');
+  assert.deepEqual(file.questions.map(q=>q.id),[ids[1]]);
+  assert.equal(file.feedback[0].score.url,undefined);
+  assert.equal(file.feedback[0].questions[0].explanation,'本次解释没有给出适用措施。');
+  assert.deepEqual(Array.from(file.feedback[0].questions[0].rejectedAnswers,row=>row[0]),['修改日志记录','违反安全规定']);
+  const imported = {...file.answerFormat.example,points:[{pointId:pointB,answers:[{questionId:ids[1],answers:['修改日志记录']}]}]};
+  await assert.rejects(control('import',{raw:JSON.stringify(imported)}),/平台已判错/);
+  await control('start');
+  assert.equal(run().state,'running');
+  assert.equal(run().batch.points[pointA].issue,undefined);
+  assert.equal(run().batch.points[pointA].validation[ids[0]].answers[0],'遵守操作规程');
+  assert.equal(run().batch.revisions[pointA].length,1);
+  assert.equal(run().batch.points[pointB].issue.questionIds[0],ids[1]);
+});
+
+test('authorized score and analysis pages resume a waiting course while preserving the existing batch',async()=>{
+  const {course,run,setRun,control,setPage,session,active} = setup();
+  const questionIds = ['a-test-question'];
+  const data = {stage:'remaining',round:3,points:{[active.id]:{name:'Sample',questionIds,issue:{questionIds}}},
+    answers:{[active.id]:{}},questions:{}};
+  setRun({...run(),state:'waiting',active:null,batch:data});
+  session.clear();
+  const resultURL = 'https://studywisdomh5.zhihuishu.com/pointOfMastery/c/r/point-1/map/exam?nodeName=Sample&recruitAndCourseId='+course;
+  const view = {course,phase:'result',point:active.id,name:'Sample',knowledge:active.knowledge,allowed:true};
+  setPage(resultURL,view);
+  assert.equal((await control('ui')).canStart,true);
+  assert.equal((await control('ui')).courseAuthorized,false);
+  await control('consent-set',{consent:true,consentCourse:course});
+  await control('start');
+  assert.equal(run().active.historical,true);
+  assert.equal(run().state,'running');
+  assert.strictEqual(run().batch.answers,data.answers);
+  await control('pause');
+  setPage('https://studywisdomh5.zhihuishu.com/examAnalysis?knowledgeId=point-1&name=Sample&recruitAndCourseId='+course,
+    {...view,phase:'analysis'});
+  assert.equal((await control('ui')).courseAuthorized,true);
+  assert.equal((await control('ui')).canStart,true);
+  await control('start');
+  assert.equal(run().active.historical,true);
+  await control('consent-set',{consent:false,consentCourse:course});
+  assert.equal(run().state,'paused');
+  assert.equal((await control('ui')).courseAuthorized,false);
+  await assert.rejects(control('start'),/未同时确认/);
+  setRun({...run(),courseAuthorized:true,active:{...active},batch:{...data,stage:'remaining'}});
+  setPage('https://studywisdomh5.zhihuishu.com/exam?knowledgeId=point-1&name=Sample&recruitAndCourseId='+course,
+    {...view,phase:'exam'});
+  assert.equal((await control('ui')).canStart,true);
+  await control('start');
+  assert.equal(run().active.historical,undefined);
+  assert.equal(run().batch.stage,'answer');
 });
 
 test('rescanning an unchanged page and rechecking its answers do not rewrite the course', async () => {

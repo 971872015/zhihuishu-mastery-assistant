@@ -49,7 +49,7 @@ function showSpeed({speed,pace,run,owned}) {
 function showAuto(value) {
   autoStatus = value;
   showSpeed(value);
-  const {run,ready,owned,occupied,phase,login} = value;
+  const {run,ready,owned,occupied,phase,login,canStart} = value;
   const checked = $('auto-consent').checked;
   const state = run?.state;
   const batch = run?.batch;
@@ -79,9 +79,7 @@ function showAuto(value) {
   $('auto-consent').disabled = !ready || occupied || pendingAction;
   $('auto-batch-start').disabled = pendingAction || !ready || !checked || occupied || Boolean(run?.active?.intent) ||
     Boolean(batch && stage!=='done') || phase!=='mastery' || state==='running';
-  $('auto-start').disabled = pendingAction || !ready || occupied || !checked ||
-    (state==='complete' && !['analysis','result'].includes(phase)) ||
-    (owned && ['running','login'].includes(state)) || state==='idle';
+  $('auto-start').disabled = pendingAction || !canStart || occupied || !checked;
   $('auto-start').classList.toggle('primary',state==='paused' || state==='stopped');
   $('auto-pause').disabled = pendingAction || occupied || !['running','waiting','login'].includes(state);
   $('auto-stop').disabled = pendingAction || occupied || !['running','waiting','login','paused'].includes(state);
@@ -120,7 +118,6 @@ async function refresh() {
     const nextScope = JSON.stringify([activeTab,auto.course]);
     if (scope!==nextScope) {
       scope = nextScope;
-      $('auto-consent').checked = Boolean(auto.owned);
       masteryAudit = correctionFile = null;
       showAudit();
       $('review-form').hidden = true;
@@ -129,6 +126,7 @@ async function refresh() {
       $('auto-correction-account').value = correction.account;
       $('auto-correction-token').value = '';
     }
+    if (!pendingAction) $('auto-consent').checked = Boolean(auto.courseAuthorized);
     showAuto(auto);
     showCommunity(community);
     showCorrectionSharing(correction);
@@ -153,7 +151,10 @@ async function act(work) {
 for (const id of ['auto-batch-start','auto-start','auto-pause','auto-stop']) {
   $(id).onclick = () => act(() => call(id,consent()));
 }
-$('auto-consent').onchange = () => autoStatus && showAuto(autoStatus);
+$('auto-consent').onchange = () => act(async()=>{
+  const courseConsent = consent();
+  await call('auto-consent-set',courseConsent);
+});
 $('login-agreement').onchange = () => autoStatus && showAuto(autoStatus);
 $('login-submit').onclick = () => act(async () => {
   await call('auto-login-submit',{agreed:$('login-agreement').checked});

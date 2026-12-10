@@ -1,4 +1,4 @@
-importScripts('core.js', 'study.js', 'auth-recovery.js', 'bank.js', 'community.js', 'community-corrections.js',
+importScripts('core.js', 'study.js', 'auth-recovery.js', 'bank.js', 'community.js', 'community-corrections.js', 'analysis-inference.js',
   'scheduler.js', 'auto-batch.js', 'auto-worker.js');
 
 const local = chrome.storage.local;

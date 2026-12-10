@@ -46,6 +46,12 @@ const MSAChatBatch = (() => {
     return async (batch, point, id, question) => {
       const allowed = answer=>answer && !(rejected[id] || []).some(row=>Bank.sameAnswers(row.answers,answer.answers));
       const evidence = batch.points[point]?.validation?.[id];
+      const review = batch.points[point]?.review?.includes(id);
+      if ((review || evidence?.state==='pending') && certified[id]?.question===id) {
+        const validated = await Community.materialize(certified[id],question);
+        const prior = validated && {answers:validated,source:'bank'};
+        if (allowed(prior)) return prior;
+      }
       const known = C.valid(question,evidence?.answers);
       if (known && ['correct','corrected','pending'].includes(evidence.state)) {
         const platform = {answers:known,source:'platform'};
@@ -53,7 +59,7 @@ const MSAChatBatch = (() => {
       }
       const imported = C.valid(question,batch.answers[point]?.[id]);
       const submitted = imported && {answers:imported,source:'chat'};
-      if (batch.points[point]?.review?.includes(id)) return allowed(submitted) ? submitted : null;
+      if (review) return allowed(submitted) ? submitted : null;
       if (!memo.has(id)) memo.set(id,saved(id,question));
       const prior = await memo.get(id);
       return allowed(prior) ? prior : allowed(submitted) ? submitted : null;
@@ -115,14 +121,18 @@ const MSAChatBatch = (() => {
     const feedback = remaining ? points.flatMap(({id,questionIds})=>{
       const point = batch.points[id];
       if (!point.failed) return [];
-      return [{pointId:id,score:point.failed.score,questions:questionIds.map(questionId=>({
-        questionId,previous:point.failed.answers[questionId],...point.failed.feedback[questionId]}))}];
+      const {correct,total,mastery} = point.failed.score || {};
+      return [{pointId:id,score:{correct,total,mastery},questions:questionIds.map(questionId=>{
+        const {expected,explanation,status,rejectedAnswers,excluded} = point.failed.feedback?.[questionId] || {};
+        return {questionId,previous:point.failed.answers?.[questionId],expected,explanation,status,rejectedAnswers,excluded};
+      })}];
     }) : [];
     return {schema:2,courseId,batchId:batch.id,round:batch.round,points,questions,...(feedback.length ? {feedback} : {}),answerFormat:{
       instructions:[
         '生成 UTF-8 的 answers.json，只输出 JSON。保留 schema、courseId、batchId 和 round。',
         '按 points 列出各知识点答案。pointId 使用知识点 id，questionId 使用该知识点的 questionIds 中的标识。',
         'answers 填写选项原文数组，单选题和判断题填一项。勿使用 A/B/C 代替选项。',
+        '复核时使用 feedback 中的解释和历史排除记录。不得重复平台已判错的选项或组合。',
         '不确定的题可省略，会进入补充队列。相同题目出现在多个知识点时，分别列在对应知识点下。'
       ],
       example:{schema:2,courseId,batchId:batch.id,round:batch.round,points:[
@@ -131,7 +141,7 @@ const MSAChatBatch = (() => {
     }};
   }
 
-  function importAnswers(batch, courseId, raw) {
+  function importAnswers(batch, courseId, raw, rejected = {}) {
     if (!['ready','remaining'].includes(batch.stage)) throw Error('请先完成本轮扫描或答题');
     const data = parse(raw);
     const scope = data?.courseId === batch.id || (!batch.privateExchange && data?.courseId === courseId);
@@ -158,20 +168,23 @@ const MSAChatBatch = (() => {
         if (!allowed.includes(qid) || answered.has(qid)) throw Error(point.name+' 含未知、错配或重复的题目标识');
         try { [,pointAnswers[qid]] = Bank.checked(batch.questions[qid],item.answers); }
         catch (error) { throw Error(point.name+' 的题目 '+qid.slice(0,8)+'：'+error.message); }
+        const evidence = point.failed?.feedback?.[qid];
+        const invalid = validation[qid];
+        if ((rejected[qid] || []).some(old=>Bank.sameAnswers(old.answers,pointAnswers[qid])) ||
+            evidence?.rejectedAnswers?.some(old=>Bank.sameAnswers(old,pointAnswers[qid])) ||
+            (evidence?.status==='wrong' && Bank.sameAnswers(point.failed.answers?.[qid],pointAnswers[qid])) ||
+            (['wrong','pending'].includes(invalid?.state) && Bank.sameAnswers(invalid.previous,pointAnswers[qid]))) {
+          throw Error(point.name+' 的修订重复了平台已判错的答案');
+        }
         if (point.review?.includes(qid)) {
           const old = answers[id]?.[qid] || point.failed?.answers[qid];
-          const evidence = point.failed?.feedback[qid];
           if (evidence?.expected && !Bank.sameAnswers(evidence.expected,pointAnswers[qid])) {
             throw Error(point.name+' 的修订与平台明确给出的参考答案不一致');
-          }
-          const invalid = point.validation?.[qid];
-          if (['wrong','pending'].includes(invalid?.state) && Bank.sameAnswers(invalid.previous,pointAnswers[qid])) {
-            throw Error(point.name+' 的修订重复了平台已判错的答案');
           }
           if (!Bank.sameAnswers(old,pointAnswers[qid])) changes[qid] = {before:old || null,after:pointAnswers[qid]};
         }
         if (!validation[qid]) validation[qid] = {state:'unverified'};
-        else if (validation[qid].state==='wrong') {
+        else if (['wrong','unanswered'].includes(validation[qid].state)) {
           validation[qid] = {...validation[qid],state:'pending'};
         } else if (['correct','corrected'].includes(validation[qid].state) &&
             !Bank.sameAnswers(validation[qid].answers,pointAnswers[qid])) {

@@ -75,7 +75,7 @@ function reached(surface, target) {
       const score = Native.result(surface.root);
       return validScore(score,target.total ?? score.total);
     }
-    if (phase==='analysis') return !surface.view.loading && Boolean(Native.analysisRows(surface.root));
+    if (phase==='analysis') return !surface.view.loading && Boolean(Native.analysisSnapshot(surface.root)?.total);
     if (phase==='mastery') return !surface.view.loading && validMasteryCards(Native.cards(surface.root));
     return true;
   } catch {
@@ -112,7 +112,7 @@ function mount() {
   let scopeMissingSince;
   let scopeReported = false;
   let loginResultSince;
-  let analysisWaitingSince;
+  let analysisCapture;
   let pollPending = false;
   function schedulePoll() {
     if (pollPending) return;
@@ -432,16 +432,36 @@ function mount() {
     if (run.active.returning) return returnToMastery(surface,run);
     let active = run.active;
     if (!active.retryFromAnalysis) {
-      let rows;
-      try { rows = Native.analysisRows(root); } catch {}
-      const next = rows && await send('analysis',{rows});
+      if (analysisCapture?.href!==location.href || analysisCapture.revision!==run.revision) {
+        analysisCapture = {href:location.href,revision:run.revision,rows:new Map(),reveals:new Map(),since:Date.now()};
+      }
+      const capture = analysisCapture;
+      let observed;
+      try { observed = Native.analysisSnapshot(root); } catch {}
+      if (observed && (!capture.total || capture.total===observed.total)) {
+        capture.total = observed.total;
+        for (const row of observed.rows) capture.rows.set(row.index,row);
+      }
+      const rows = capture.total===capture.rows.size ?
+        Array.from({length:capture.total},(_,i)=>capture.rows.get(i+1)) : null;
+      const next = rows?.every(Boolean) && await send('analysis',{total:capture.total,rows});
       if (!next) {
-        analysisWaitingSince ??= Date.now();
-        if (Date.now()-analysisWaitingSince<8000) return;
+        const limit = Math.min(45000,8000+700*(capture.total || 0));
+        if (Date.now()-capture.since<limit) {
+          if (observed && !rows) {
+            const missing = Array.from({length:capture.total},(_,i)=>i+1).find(index=>
+              !capture.rows.has(index) && (capture.reveals.get(index)?.count || 0)<2 &&
+              Date.now()-(capture.reveals.get(index)?.at || 0)>1200);
+            if (missing && await paced('turn',surface,run) && Native.revealAnalysis(root,missing)) {
+              capture.reveals.set(missing,{count:(capture.reveals.get(missing)?.count || 0)+1,at:Date.now()});
+            }
+          }
+          return;
+        }
         if (await send('analysis-unavailable')) await returnToMastery(surface,run);
         return;
       }
-      analysisWaitingSince = undefined;
+      analysisCapture = undefined;
       active = next.active;
     }
     if (active.returning) return returnToMastery(surface,run);
@@ -523,6 +543,7 @@ function mount() {
     scopeMissingSince = undefined;
     scopeReported = false;
     const {course,phase,point,knowledge} = surface.view;
+    if (phase!=='analysis') analysisCapture = undefined;
     if (course !== pacingCourse) {
       pacer.cancel();
       pacer.resetBackoff();
@@ -555,6 +576,14 @@ function mount() {
         return;
       }
       if (navigation) {
+        if (navigation.phase==='result' && phase==='exam' && run.active?.intent && Native.incomplete(surface.root)) {
+          navigation = undefined;
+          const revision = run.revision;
+          const cleared = await call('cancel-intent',surface.view,{revision,intent:run.active.intent});
+          if (cleared && current(surface) && await call('selection-failed',surface.view,
+            {revision,reason:'平台显示题组仍有未作答项，已停止本次提交'})) await returnToMastery(surface,run);
+          return;
+        }
         const returningAfterSubmit = navigation.phase==='result' && surface.view.phase==='mastery';
         const stale = navigation.revision !== run.revision || navigation.course !== surface.view.course;
         const arrived = !stale && (returningAfterSubmit || reached(surface,navigation));
@@ -629,6 +658,7 @@ function mount() {
     if (message?.kind === 'auto-interrupt') {
       pacer.cancel();
       navigation = undefined;
+      analysisCapture = undefined;
       reply(true);
       wake();
     }
