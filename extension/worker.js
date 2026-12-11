@@ -35,7 +35,7 @@ async function queueCorrections(course,proposals) {
   for (const {old,newEntry} of proposals) {
     const data = MSACorrections.proposal(old,newEntry);
     if (!data) continue;
-    const id = [data.question,data.previousAnswer,data.replacement.answer].join('.');
+    const id = [course,data.question,data.previousAnswer,data.replacement.answer,data.catalogVersion].join('.');
     if (!queue[id]) {
       queue[id] = {course,data,attempts:0,state:'queued'};
       changed = true;
@@ -108,7 +108,7 @@ async function uploadOneCorrection() {
     const saved = (await community()).cache;
     const current = await MSACommunity.synchronize(MSACorrections.official,saved);
     const existing = MSACommunity.index(current).get(row.data.question);
-    result = MSACorrections.matches(existing,row.data) && current.version>=row.data.catalogVersion ?
+    result = MSACorrections.matches(existing,row.data,current.version) ?
       await MSACorrections.submit(row.data,{...credentials,allowed}) : {state:'stale'};
   } catch (error) {
     if (error.disabled) return;

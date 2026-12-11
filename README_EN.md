@@ -33,6 +33,8 @@ If the session expires, complete sign-in in the original tab. If the browser has
 
 After a completed run, choose **Contribute answers**, confirm that you have the right to share the data, and save the fingerprint file. Review the data project's CC0 1.0 terms and open a GitHub PR yourself with the JSON file in `contributions/`. Its maintainers review authorization and conflicts before promoting entries into the public shards. Use the data project's reporting channels for corrections or removal requests. Keep course text and identifying information out of public reports. [Community contribution guide](https://github.com/971872015/mastery-community-bank/blob/main/CONTRIBUTING.md) · [Report a correction](https://github.com/971872015/mastery-community-bank/issues/new) · [Data formats](docs/DATA-FORMAT.md)
 
+Automatic correction contributions are off by default. Enable them per course only if you can share the fingerprints under CC0 1.0. The extension can open a candidate PR when the platform rejects an official answer and verifies its replacement. You need a public fork, or maintainer access to the official repository, and a GitHub session token with the relevant write access. Maintainers review each correction before release. The next manual sync downloads the changed shard. [Privacy](PRIVACY.md)
+
 ## Troubleshooting
 
 - For a sync failure, check that you entered a public GitHub repository with a valid `catalog.json` on `main`. The previous successful cache remains available.

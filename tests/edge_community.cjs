@@ -151,6 +151,7 @@ module.exports = async (args) => {
     const hashes=contribution.entries.map(row=>row.question);
     assert.ok(hashes.includes(questionId(unknown)));
     assert.ok(!hashes.includes(questionId(trusted)));
+    assert.ok(!hashes.includes(questionId(conflicting)));
     for (const row of contribution.entries) {
       const matched=points.find(point=>questionId(point)===row.question);
       assert.ok(matched);

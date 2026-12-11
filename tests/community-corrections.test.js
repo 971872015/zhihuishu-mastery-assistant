@@ -14,13 +14,14 @@ async function example() {
 
 test('correction targets one versioned public entry and contains only fingerprints',async()=>{
   const {wrong,right,data} = await example();
-  assert.equal(Corrections.matches(wrong,data),true);
-  assert.equal(Corrections.matches(right,data),false);
+  assert.equal(Corrections.matches(wrong,data,8),true);
+  assert.equal(Corrections.matches(right,data,8),false);
+  assert.equal(Corrections.matches(wrong,data,9),false);
   assert.equal(Corrections.proposal({source:Corrections.official,version:8,answer:right.answer},right),null);
   assert.equal(Corrections.proposal({source:'https://github.com/example/other',version:8,answer:wrong.answer},right),null);
   const suffix = await Community.answerId(data.question,[wrong.answer,right.answer]);
   const name = suffix.slice(0,32);
-  const branch = 'msa-correction-'+name;
+  const branch = 'msa-correction-'+name+'-v8';
   const opts = {account:'example',token:'github_pat_'+'x'.repeat(25)};
   const calls = [];
   let previous;
@@ -53,6 +54,7 @@ test('correction targets one versioned public entry and contains only fingerprin
     if (pathname.endsWith('/pulls')) {
       assert.equal(body.head,'example:'+branch);
       assert.equal(body.base,'main');
+      assert.match(body.body,/opted in to public sharing under CC0 1.0/);
       previous = {number:28,state:'open',head:{ref:branch,repo:{full_name:'example/mastery-community-bank'}}};
       return Response.json(previous,{status:201});
     }

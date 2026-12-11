@@ -15,15 +15,15 @@
       catalogVersion:old.version,verification:'platform-incorrect-then-correct'};
   }
 
-  function matches(entry, correction) {
-    return entry?.question===correction.question && entry.answer===correction.previousAnswer;
+  function matches(entry, correction, version) {
+    return version===correction.catalogVersion && entry?.question===correction.question && entry.answer===correction.previousAnswer;
   }
 
   async function submit(correction,{account,token,allowed=async()=>true,fetcher=fetch}) {
     if (!accountName.test(account) || !tokenFormat.test(token)) throw Error('请配置可提交社区纠错 PR 的 GitHub 凭据');
     const repository = account.toLowerCase()+'/mastery-community-bank';
     const suffix = await Community.answerId(correction.question,[correction.previousAnswer,correction.replacement.answer]);
-    const branch = 'msa-correction-'+suffix.slice(0,32);
+    const branch = 'msa-correction-'+suffix.slice(0,32)+'-v'+correction.catalogVersion;
     const filename = 'corrections/'+suffix.slice(0,32)+'.json';
     const encoded = btoa(JSON.stringify(correction,null,2)+'\n');
     const controller = new AbortController();
@@ -69,7 +69,8 @@
       let pr;
       try {
         pr = await request('/repos/'+upstream+'/pulls','POST',{
-          title:'Correct a verified community answer',body:'Fingerprint-only proposal. The existing answer was marked incorrect and the replacement was verified in permitted practice. Maintainer review is required.',
+          title:'Correct a verified community answer',
+          body:'Fingerprint-only proposal. The contributor opted in to public sharing under CC0 1.0. The existing answer was marked incorrect and the replacement was verified in permitted practice. Maintainer review is required.',
           head:account+':'+branch,base:'main',maintainer_can_modify:false
         });
       } catch (error) {

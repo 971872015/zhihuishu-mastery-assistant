@@ -339,7 +339,7 @@ function createAutoWorker({chrome, C, Study, Auth, Bank, Community, local, sessi
     const [verified,shared] = await Promise.all([read(local,verifiedKey),community()]);
     const ids = new Set(Object.values(run.done).flatMap(row=>row.contributionIds || []));
     const entries = [...ids].sort().map(id=>verified?.[id]).filter(entry=>
-      entry && shared.entries.get(entry.question)?.answer !== entry.answer);
+      entry && !shared.entries.has(entry.question));
     if (!entries.length) throw Error('当前课程暂无可贡献的已验证答案');
     if (entries.length > Community.contributionLimit) throw Error('贡献文件超过单批 '+Community.contributionLimit+' 题');
     return {schema:1,entries};
