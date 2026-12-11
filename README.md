@@ -1,6 +1,6 @@
 # 掌握度学习助手
 
-[English](README_EN.md) · [现有 v1.4.0 预发行 ZIP](https://github.com/971872015/zhihuishu-mastery-assistant/releases/download/v1.4.0/mastery-study-assistant-v1.4.0.zip) · [安装说明](docs/INSTALL.md) · [数据格式](docs/DATA-FORMAT.md) · [隐私说明](PRIVACY.md) · [测试与本机验收](docs/ACCEPTANCE.md)
+[English](README_EN.md) · [v1.5.0 发行 ZIP](https://github.com/971872015/zhihuishu-mastery-assistant/releases/download/v1.5.0/mastery-study-assistant-v1.5.0.zip) · [安装说明](docs/INSTALL.md) · [数据格式](docs/DATA-FORMAT.md) · [隐私说明](PRIVACY.md) · [测试与本机验收](docs/ACCEPTANCE.md)
 
 面向明确获准自动化的智慧树非计分知识点练习。扩展扫描掌握度热力图，优先用本地答案和可选的社区答案库匹配题目。你可以将待解答题目交给对话 AI，再导入答案文件。扩展运行所需的答案都在浏览器本地匹配，无需安装模型或购买 API 服务。
 
@@ -19,7 +19,7 @@
 4. 有权向所选服务分享课程内容时，把待解答 JSON 交给对话 AI 并让它按文件中的 `answerFormat` 返回 `answers.json`。点「导入答案文件」或使用粘贴入口。补充轮可先导入已有答案，稍后继续导入同一轮文件。
 5. 等待扩展核验实际掌握度并返回热力图。经核实达到 100% 的知识点记为完成。漏答、新题、冲突或低分题组可使用 `remaining-questions.json` 集中补充。结果不明确时会标记待核实。
 
-Edge 和课程标签页保持打开时，可以关闭扩展弹窗和切换标签页。「暂停」「开始或继续」「停止」会保留断点。升级旧版时，沿用原扩展目录并重载原有扩展条目，以复用浏览器本地答案、已导入批次和学习进度。加载到其他目录时，Edge 可能分配不同的扩展 ID。
+隔离 Edge 测试已验证关闭扩展弹窗和切换标签页后的后台作答、提交与热力图核验。切换窗口或应用、最小化、锁屏及自然登录失效后的恢复尚未完成真实环境验证。「暂停」「开始或继续」「停止」会保留断点。升级时沿用原扩展目录并重载原有扩展条目，以复用本机答案、已导入批次和学习进度。加载到其他目录时，Edge 可能分配不同的扩展 ID。 [验收范围](docs/ACCEPTANCE.md)
 
 复查已有课程时，在热力图打开「熟练度扫描与纠错」，点「扫描熟练度」，再点「开始纠错」。可处理的未满分知识点默认选中，也可以取消部分选项。扩展复用现有题目与解析，结束后自动复扫。待补充错题会集中下载，面板会说明其他未满分项的后续操作。旧版只保存提交时间时，Edge 可能询问一次浏览历史权限，以找回已选知识点的旧得分页。 [隐私说明](PRIVACY.md)
 

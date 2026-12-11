@@ -1,6 +1,6 @@
 # Mastery Study Assistant
 
-[简体中文](README.md) · [Existing v1.4.0 prerelease ZIP](https://github.com/971872015/zhihuishu-mastery-assistant/releases/download/v1.4.0/mastery-study-assistant-v1.4.0.zip) · [Data formats](docs/DATA-FORMAT.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md) · [Acceptance tests](docs/ACCEPTANCE.md)
+[简体中文](README.md) · [v1.5.0 release ZIP](https://github.com/971872015/zhihuishu-mastery-assistant/releases/download/v1.5.0/mastery-study-assistant-v1.5.0.zip) · [Data formats](docs/DATA-FORMAT.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md) · [Acceptance tests](docs/ACCEPTANCE.md)
 
 An Edge extension for explicitly authorized, ungraded knowledge-point practice on Zhihuishu. It scans the mastery heatmap, matches saved answers and optional community data on your device, then verifies actual mastery after submission. Use an answer file for unmatched questions. Running the extension requires no model installation or paid API.
 
@@ -19,7 +19,7 @@ Screenshots show the installed extension on a synthetic course.
 4. For unmatched questions, use the generated `questions.json` and its `answerFormat`. Share it with a service only if you have permission. Import the returned `answers.json` by selecting a file or pasting its JSON. You can import a partial set of follow-up answers, then import the rest in the same round.
 5. The extension verifies the platform's actual mastery percentage, records 100% results, and returns to the heatmap. Address unmatched, new, conflicting or low-scoring groups with `remaining-questions.json`. Results that cannot be verified are flagged for review.
 
-The popup can close and you can switch tabs while Edge and the course tab stay open. Pause, stop, and continue keep the checkpoint. When updating, reload the existing extension from its original folder to keep its local answer cache, imported answers, and progress. An unpacked extension loaded from another folder can receive a different ID and separate storage.
+Isolated Edge tests verified answering, submission, and heatmap verification after closing the popup and switching tabs. Switching windows or apps, minimizing Edge, locking Windows, and recovery from natural sign-in expiry still lack real-environment verification. Pause, stop, and continue keep the checkpoint. When updating, reload the extension from its original folder to keep its local answer cache, imported answers, and progress. An unpacked extension loaded from another folder can receive a different ID and separate storage. [Acceptance scope](docs/ACCEPTANCE.md)
 
 To review an existing course, open the mastery review section on the heatmap. Choose **Scan mastery**, then **Start corrections**. Eligible points below 100% are selected by default. The extension reuses existing questions and explanations, downloads unresolved questions together, and rescans mastery when the queue finishes. Edge may ask for temporary history access to recover an older result page. [Privacy](PRIVACY.md)
 

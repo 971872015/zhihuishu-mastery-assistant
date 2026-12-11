@@ -4,7 +4,6 @@
   "name": "Mastery Study Assistant",
   "short_name": "掌握度助手",
   "version": "1.5.0",
-  "version_name": "1.5.0-rc.5",
   "description": "适用于获准自动化的非计分练习，支持社区答案、本地缓存、题组交换和掌握度核验。",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "offscreen", "alarms"],
