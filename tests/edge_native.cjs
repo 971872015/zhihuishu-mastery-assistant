@@ -25,7 +25,7 @@ module.exports = async function exercise({origin,open,popup,evaluate,wait,value,
     const exchangeMode=${exchangeMode};
     const communityMode=${!!community};
     const recoveryMode=${Boolean(recoveryMode)};
-    const nativeGroups=${JSON.stringify(recoveryQuestions.slice(0,30))};
+    const nativeGroups=${JSON.stringify(recoveryQuestions.slice(0,35))};
     const heatmapPath='/study/mastery?recruitAndCourseId=${courseId}';
     const name=id=>exchangeMode?'知识点 '+id:id;
     const params='recruitAndCourseId=${courseId}';
@@ -33,7 +33,7 @@ module.exports = async function exercise({origin,open,popup,evaluate,wait,value,
     const mastery=JSON.parse(sessionStorage.msaMastery || '{}');
     if (recoveryMode){
       mastery[items[0].id]=100;
-      for (const point of items.slice(6)) completed.add(point.id);
+      for (const point of items.slice(7)) completed.add(point.id);
       window.msaSetMastery=(id,score)=>{mastery[id]=score;sessionStorage.msaMastery=JSON.stringify(mastery);heatmap();};
     }
     if (batchMode) completed.add(items.at(-1).id);
@@ -130,6 +130,10 @@ module.exports = async function exercise({origin,open,popup,evaluate,wait,value,
         card[page].classList.remove('active');
         page=target;
         card[page].classList.add('active');
+        if (recoveryMode && index===6 && page===questions.length-1 && direction===1 && fields[0].querySelector('label.is-checked')) {
+          fields[0].querySelector('.question-item li:nth-child(3)').textContent='题干在已核验后发生变化';
+          append('msaChangedStem',id);
+        }
         queueMicrotask(()=>{fields[target].hidden=false;});
         prev.classList.toggle('disabled',page===0);
         next.classList.toggle('disabled',page===questions.length-1);
@@ -235,7 +239,7 @@ async function testRecovery({open,popup,tab,evaluate,wait,value,props,points,hea
     const saved=await get();
     if (saved.state==='paused' && !saved.done[pointIds[5]]) throw Error(saved.note);
     return saved.state==='paused' && saved.done[pointIds[5]] && saved;
-  },105000).catch(async error=>{
+  },130000).catch(async error=>{
     const s=await get();
     throw Error(error.message+' '+JSON.stringify({note:s.note,active:s.active?.name,state:s.state,attempts:await attempts(),
       opened:await evaluate(tab,'JSON.parse(sessionStorage.msaOpened || "[]")')}));
@@ -253,14 +257,21 @@ async function testRecovery({open,popup,tab,evaluate,wait,value,props,points,hea
   assert.equal(snapshot.recovery[pointIds[3]].checkpoint.intent,null);
   assert.equal(snapshot.recovery[pointIds[4]].mastery,null);
   assert.match(snapshot.recovery[pointIds[4]].reason,/未显示明确掌握度/);
+  assert.match(snapshot.recovery[pointIds[6]]?.reason || '',/选中状态未能核实/,
+    'a changed hidden question must be rejected before submission');
+  assert.deepEqual(await evaluate(tab,'JSON.parse(sessionStorage.msaChangedStem)'),['synthetic-007','synthetic-007']);
+  assert.equal(snapshot.recovery[pointIds[6]].checkpoint.intent,null);
+  assert.equal(snapshot.done[pointIds[6]],undefined);
   assert.deepEqual((await attempts()).map(row=>row.id),['synthetic-002','synthetic-003','synthetic-005','synthetic-006']);
   const opened=await evaluate(tab,'JSON.parse(sessionStorage.msaOpened)');
-  assert.deepEqual(opened,['synthetic-002','synthetic-003','synthetic-004','synthetic-004','synthetic-005','synthetic-006']);
+  assert.deepEqual(opened,['synthetic-002','synthetic-003','synthetic-004','synthetic-004','synthetic-005','synthetic-006',
+    'synthetic-007','synthetic-007']);
   const clicks=await evaluate(tab,'JSON.parse(sessionStorage.msaWidgetClicks)');
   const selected=clicks.filter(row=>row.id==='synthetic-002');
   assert.equal(new Set(selected.map(row=>[row.page,row.value].join('|'))).size,selected.length);
   log('msa006_recovery_pass',{delayedWidgetState:true,legacyIntentRecovered:true,missingResultRecovered:true,
-    greenEightyLeftPending:true,unknownMasteryLeftPending:true,selectionFailureRetriedOnce:true,continuedToNextPoint:true,submissions:4});
+    greenEightyLeftPending:true,unknownMasteryLeftPending:true,selectionFailureRetriedOnce:true,continuedToNextPoint:true,
+    hiddenQuestionChangeRejected:true,submissions:4});
 
   await evaluate(tab,'window.msaSetMastery("synthetic-003",100); true');
   const other=await open('about:blank');
@@ -353,12 +364,19 @@ async function testBatch({origin,open,popup,tab,evaluate,wait,value,send,log,roo
   const opened=await read('msaOpened');
   assert.equal(new Set(opened).size,eligible);
   assert.ok(!opened.includes(points.at(-1).id));
-  assert.equal(new Set(await read('msaBack')).size,eligible);
+  const nativeReturns = new Set(await read('msaBack'));
+  const withoutNativeReturn = [...new Set(opened)].filter(id=>!nativeReturns.has(id));
+  if (withoutNativeReturn.length) {
+    // The manual navigation after Stop can replace a paced native return for the saved point.
+    assert.deepEqual(withoutNativeReturn,[stopped.active?.name?.replace(/^知识点 /,'')]);
+    assert.equal(stopped.active?.returning,true);
+  }
   assert.equal(await evaluate(tab,'Number(sessionStorage.msaSelections || 0)'),0);
   assert.deepEqual(await read('msaAttempts'),[]);
   assert.equal(await evaluate(tab,'location.pathname'),'/study/mastery');
   log('msa006_batch_scanned',{coursePoints:points.length,scanned:eligible,already100:1,uniqueQuestions:eligible,
-    checkpoint:stopped.batch.scanned,background:true,popupClosed:true,submissions:0,automaticDownload:'questions.json'});
+    checkpoint:stopped.batch.scanned,nativeReturns:nativeReturns.size,manualStopReturn:withoutNativeReturn.length===1,
+    background:true,popupClosed:true,submissions:0,automaticDownload:'questions.json'});
 
   const grading=new Map(points.map(({question,answers})=>[C.key(question),answers]));
   const build=(data,firstPass=false)=>({schema:2,courseId:data.courseId,batchId:data.batchId,round:data.round,

@@ -3,10 +3,12 @@
   "manifest_version": 3,
   "name": "Mastery Study Assistant",
   "short_name": "掌握度助手",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "适用于获准自动化的非计分练习，支持社区答案、本地缓存、题组交换和掌握度核验。",
   "minimum_chrome_version": "120",
-  "permissions": ["storage", "offscreen"],
+  "permissions": ["storage", "offscreen", "alarms"],
+  "optional_permissions": ["history"],
+  "optional_host_permissions": ["https://api.github.com/*"],
   "host_permissions": [
     "https://studywisdomh5.zhihuishu.com/*",
     "https://raw.githubusercontent.com/*"
@@ -20,7 +22,11 @@
   },
   "content_scripts": [{
     "matches":["https://studywisdomh5.zhihuishu.com/*"],
-    "js":["core.js","study.js","native-course.js","automation.js"],
+    "js":["core.js","study.js","auth-recovery.js","native-course.js","scheduler.js","automation.js"],
+    "run_at":"document_idle"
+  }, {
+    "matches":["https://login.zhihuishu.com/?*","https://passport.zhihuishu.com/login?*"],
+    "js":["study.js","auth-recovery.js","auth-page.js"],
     "run_at":"document_idle"
   }]
 }

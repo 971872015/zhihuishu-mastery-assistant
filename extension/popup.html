@@ -24,6 +24,24 @@
       <div><dt>社区命中题目</dt><dd id="community-count">0</dd></div>
       <div><dt>未匹配题目</dt><dd id="unknown-count">0</dd></div>
     </dl>
+    <div class="speed-control">
+      <label for="operation-speed">运行速度</label>
+      <select id="operation-speed" disabled>
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="0.75">0.75×</option>
+        <option value="1" selected>1.0×</option>
+        <option value="1.5">1.5×</option>
+        <option value="2">2.0×</option>
+        <option value="custom">自定义</option>
+      </select>
+      <span id="operation-status" class="secondary">有效 1.0×</span>
+    </div>
+    <form id="custom-speed" class="actions" hidden>
+      <label for="speed-multiplier">自定义（0.25–2.0×）</label>
+      <input id="speed-multiplier" type="number" min="0.25" max="2" step="0.01" required>
+      <button type="submit">应用</button>
+    </form>
     <p id="run-note" class="notice" role="status"></p>
   </section>
 
@@ -35,6 +53,13 @@
       <button id="auto-pause" disabled>暂停</button>
       <button id="auto-stop" disabled>停止</button>
     </div>
+    <section id="login-recovery" aria-label="会话恢复" hidden>
+      <p id="login-note" class="secondary"></p>
+      <div id="login-action" hidden>
+        <label class="check"><input id="login-agreement" type="checkbox"> 我已阅读并同意登录页协议</label>
+        <button id="login-submit" disabled>使用当前浏览器登录信息继续</button>
+      </div>
+    </section>
 
     <section data-id="exchange" class="exchange" aria-label="批量文件交换">
       <p id="exchange-note">扫描后可下载未匹配题目。</p>
@@ -48,6 +73,24 @@
         <textarea data-id="raw" rows="3" aria-label="答案 JSON" disabled></textarea>
       </details>
     </section>
+    <details id="mastery-review">
+      <summary>熟练度扫描与纠错</summary>
+      <div class="actions">
+        <button id="mastery-scan" disabled>扫描熟练度</button>
+        <button id="review-open" disabled>查看待纠错题目</button>
+        <button id="mastery-queue" class="primary" disabled>开始纠错（0）</button>
+      </div>
+      <p id="mastery-audit-status" class="secondary" role="status"></p>
+      <label class="check"><input id="mastery-only-low" type="checkbox" checked> 仅显示不足 100% 的知识点</label>
+      <div id="mastery-audit-list" class="review-list"></div>
+      <form id="review-form" hidden>
+        <label for="review-point">待纠错知识点</label>
+        <select id="review-point"></select>
+        <p id="review-evidence" class="secondary"></p>
+        <div id="review-questions" class="review-list"></div>
+        <button type="submit">保存修订并继续</button>
+      </form>
+    </details>
   </div>
 
   <p id="msg" role="status" class="notice"></p>
@@ -59,6 +102,19 @@
       <button id="auto-contribute" disabled>贡献答案</button>
     </div>
   </section>
+  <details>
+    <summary>社区纠错贡献设置</summary>
+    <form id="auto-correction-form">
+      <label class="check"><input id="auto-correction-enabled" type="checkbox"> 允许自动贡献错题纠正</label>
+      <p class="secondary">开启即确认有权按 CC0 1.0 公开分享当前课程的纠错指纹。纠错 PR 仍须维护者审核。</p>
+      <label class="field" for="auto-correction-account">GitHub 账号</label>
+      <input id="auto-correction-account" maxlength="39" autocomplete="off">
+      <label class="field" for="auto-correction-token">GitHub 提交令牌（仅本次浏览器会话）</label>
+      <input id="auto-correction-token" type="password" maxlength="268" autocomplete="off">
+      <button type="submit" id="auto-correction-save">保存设置</button>
+      <p id="auto-correction-status" role="status" class="secondary"></p>
+    </form>
+  </details>
 
   <dialog id="community-dialog" aria-labelledby="community-title">
     <form id="community-form">

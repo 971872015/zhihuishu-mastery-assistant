@@ -4,6 +4,8 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const assert = require('node:assert/strict');
 const {performance} = require('node:perf_hooks');
+const {once} = require('node:events');
+const {pipe,evaluate} = require('./browser_cdp.cjs');
 
 const [extensionArg,profileArg] = process.argv.slice(2);
 if (!extensionArg || !profileArg) throw Error('Usage: node tests/edge_extension.cjs extension-directory new-profile');
@@ -15,10 +17,10 @@ assert.ok(!fs.existsSync(path.join(extension,'auto-lab.html')) && !fs.existsSync
 fs.mkdirSync(profile);
 const installed = [process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean)
   .map(base=>path.join(base,'Microsoft','Edge','Application','msedge.exe')).find(file=>fs.existsSync(file));
-const edge = process.env.MSA_EDGE_EXE || installed || 'msedge';
+const browser = process.env.MSA_BROWSER_EXE || process.env.MSA_EDGE_EXE || installed || 'msedge';
 const mode = process.env.MSA_MASTERY_MODE || 'batch';
-assert.ok(['batch','return','recovery','community'].includes(mode),'Unknown MSA_MASTERY_MODE');
-const log = (event,fields={})=>console.log(JSON.stringify({event,mode,environment:'Edge with intercepted synthetic course',...fields}));
+assert.ok(['batch','return','analysis','mastery-review','recovery','community','controls','install','upgrade','login','speed'].includes(mode),'Unknown MSA_MASTERY_MODE');
+const log = (event,fields={})=>console.log(JSON.stringify({event,mode,environment:'Browser with intercepted synthetic course',...fields}));
 const sleep = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function wait(action,timeout=18000) {
   const end = performance.now()+timeout;
@@ -27,75 +29,30 @@ async function wait(action,timeout=18000) {
     if (result) return result;
     await sleep(200);
   } while (performance.now()<end);
-  throw Error('Timed out waiting for Edge or extension state');
+  throw Error('Timed out waiting for browser or extension state');
 }
-function pipe(child) {
-  let id = 0;
-  let buffer = Buffer.alloc(0);
-  let closed;
-  const pending = new Map();
-  const events = new Map();
-  const close = error => {
-    closed = error;
-    for (const callback of pending.values()) callback({error});
-  };
-  child.once('error', close);
-  child.once('exit', code => close(Error('Edge exited with status '+code)));
-  child.stdio[3].on('error', close);
-  child.stdio[4].on('error', close);
-  child.stdio[4].on('data', chunk => {
-    buffer = Buffer.concat([buffer,chunk]);
-    let end;
-    while ((end=buffer.indexOf(0)) !== -1) {
-      const data = JSON.parse(buffer.subarray(0,end).toString('utf8'));
-      buffer = buffer.subarray(end+1);
-      pending.get(data.id)?.(data);
-      events.get(JSON.stringify([data.sessionId,data.method]))?.(data.params);
-    }
-  });
-  const scope = sessionId => ({
-    on:(event, handler) => events.set(JSON.stringify([sessionId,event]), handler),
-    send:(method, params = {}) => new Promise((resolve,reject) => {
-      if (closed) {reject(closed);return;}
-      const call = ++id;
-      const timeout = setTimeout(() => {pending.delete(call);reject(Error('CDP timeout: '+method));}, 35000);
-      pending.set(call, data => {
-        clearTimeout(timeout);
-        pending.delete(call);
-        if (data.error) reject(Error(data.error.message));
-        else resolve(data.result);
-      });
-      child.stdio[3].write(JSON.stringify({id:call,method,params,sessionId})+'\0');
-    })
-  });
-  return {root:scope(), scope};
-}
-async function evaluate(client, expression) {
-  const out = await client.send('Runtime.evaluate', {expression,awaitPromise:true,returnByValue:true});
-  if (out.exceptionDetails) throw Error(out.exceptionDetails.exception?.description || out.exceptionDetails.text);
-  return out.result.value;
-}
-
-
-async function main() {
-  const child = spawn(edge,['--headless=new','--remote-debugging-pipe','--no-first-run','--no-default-browser-check',
+async function withBrowser(loadedExtension, exercise, {reload=false} = {}) {
+  const reloadFlags = reload ? ['--enable-unsafe-extension-debugging'] : [];
+  const child = spawn(browser,['--headless=new','--remote-debugging-pipe','--no-first-run','--no-default-browser-check',
     '--disable-background-networking','--disable-sync','--disable-session-crashed-bubble',
     '--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=studywisdomh5.zhihuishu.com',
     '--host-resolver-rules=MAP studywisdomh5.zhihuishu.com ~NOTFOUND','--user-data-dir='+profile,
-    '--disable-extensions-except='+extension,'--load-extension='+extension,'about:blank'],
+    '--disable-extensions-except='+loadedExtension,'--load-extension='+loadedExtension,...reloadFlags,'about:blank'],
     {windowsHide:true,stdio:['ignore','ignore','pipe','pipe','pipe']});
   let stderr = '';
   child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-2500);});
   child.on('error',error=>{stderr=error.message;});
-  log('start',{version:manifest.version});
+  let root,transport;
   try {
-    const transport = pipe(child);
-    const {root} = transport;
+    transport = pipe(child);
+    root = transport.root;
     log('browser',{product:(await root.send('Browser.getVersion')).product});
-    const worker = await wait(async()=>{
+    const getWorker = excluded => wait(async()=>{
       const {targetInfos} = await root.send('Target.getTargets');
-      return targetInfos.find(target=>target.type==='service_worker' && /^chrome-extension:\/\/[a-p]{32}\/worker\.js$/.test(target.url));
+      return targetInfos.find(target=>target.type==='service_worker' && target.targetId!==excluded &&
+        /^chrome-extension:\/\/[a-p]{32}\/worker\.js$/.test(target.url));
     });
+    let worker = await getWorker();
     const origin = 'chrome-extension://'+new URL(worker.url).hostname;
     const open = async url=>{
       const {targetId} = await root.send('Target.createTarget',{url,background:true});
@@ -103,8 +60,18 @@ async function main() {
       return {...transport.scope(sessionId),close:()=>root.send('Target.closeTarget',{targetId}),
         activate:()=>root.send('Target.activateTarget',{targetId})};
     };
-    const popup = await open(origin+'/popup.html');
-    await wait(()=>evaluate(popup,'document.readyState==="complete" && typeof refresh==="function"'));
+    const openPopup = async () => {
+      const popup = await open(origin+'/popup.html');
+      await wait(()=>evaluate(popup,'document.readyState==="complete" && typeof refresh==="function"'));
+      return popup;
+    };
+    let popup = await openPopup();
+    if (reload) {
+      const {id} = await root.send('Extensions.loadUnpacked',{path:loadedExtension});
+      assert.equal(id,new URL(origin).hostname);
+      popup = await openPopup();
+      worker = await getWorker(worker.targetId);
+    }
     const send = (kind,props={})=>evaluate(popup,'chrome.runtime.sendMessage('+JSON.stringify({kind,...props})+')');
     const value = async (kind,props)=>{
       const response = await send(kind,props);
@@ -124,18 +91,50 @@ async function main() {
       const {sessionId} = await root.send('Target.attachToTarget',{targetId:worker.targetId,flatten:true});
       return transport.scope(sessionId);
     };
-    const args = {root,profile,origin,open,popup,evaluate,wait,value,send,log,snapshot,connectWorker};
-    const passes = mode==='return' ? await require('./edge_return.cjs')(args) :
-      mode==='community' ? await require('./edge_community.cjs')(args) : await require('./edge_native.cjs')({...args,mode});
-    log('finish',{status:'passed',passes});
+    const passes = await exercise({root,profile,origin,open,popup,evaluate,wait,value,send,log,snapshot,connectWorker,mode});
+    transport.finish();
+    return passes;
   } catch (error) {
-    log('finish',{status:'failed',error:error.message});
-    if (error.stack) process.stderr.write(error.stack+'\n');
     if (stderr) process.stderr.write(stderr);
-    process.exitCode = 1;
+    throw error;
   } finally {
-    child.kill();
+    try { transport?.finish(); } catch {} // Preserve the exercise's original error while shutting down.
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child,'exit');
+      const timer = setTimeout(()=>child.kill(),3000);
+      try {
+        if (root) await root.send('Browser.close').catch(()=>{});
+        await exited;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
   }
 }
 
-main().catch(error=>{console.error(error);process.exitCode=1;});
+async function main() {
+  log('start',{version:manifest.version});
+  let passes;
+  if (mode==='upgrade') {
+    passes = await require('./edge_install.cjs').upgrade({extension,profile,withBrowser});
+  } else if (mode==='speed') {
+    const test = require('./edge_speed.cjs');
+    passes = await withBrowser(extension,test.exercise);
+    passes += await withBrowser(extension,test.restart);
+  } else {
+    const exercise = mode==='analysis' ? require('./edge_return.cjs').verifyAnalysis :
+      mode==='mastery-review' ? require('./edge_return.cjs').verifyMasteryReview :
+      mode==='return' || mode==='controls' ? require('./edge_return.cjs') :
+      mode==='community' ? require('./edge_community.cjs') :
+      mode==='login' ? require('./edge_login.cjs') :
+      mode==='install' ? require('./edge_install.cjs').fresh : require('./edge_native.cjs');
+    passes = await withBrowser(extension,exercise);
+  }
+  log('finish',{status:'passed',passes});
+}
+
+main().catch(error=>{
+  log('finish',{status:'failed',error:error.message});
+  console.error(error);
+  process.exitCode=1;
+});

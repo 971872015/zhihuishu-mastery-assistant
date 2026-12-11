@@ -8,12 +8,14 @@ import json
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = (
     "manifest.json", "worker.js", "popup.html", "popup.js", "ui.css",
-    "core.js", "study.js", "native-course.js", "automation.js", "auto-worker.js",
-    "auto-batch.js", "batch-download.html", "batch-download.js", "bank.js", "community.js",
+    "core.js", "study.js", "native-course.js", "scheduler.js", "automation.js", "auto-worker.js",
+    "auth-recovery.js", "auth-page.js",
+    "auto-batch.js", "batch-download.html", "batch-download.js", "bank.js", "community.js", "community-corrections.js",
+    "analysis-inference.js",
     *(f"icons/{size}.png" for size in (16, 32, 48, 128)),
 )
 TEXT = {"INSTALL.md": ROOT / "docs" / "INSTALL.md"}
-TEXT.update({name: ROOT / name for name in ("LICENSE", "NOTICE.md", "DISCLAIMER.md", "PRIVACY.md")})
+TEXT.update({name: ROOT / name for name in ("LICENSE", "NOTICE.md", "DISCLAIMER.md", "PRIVACY.md", "CHANGELOG.md")})
 TEXT["DATA-FORMAT.md"] = ROOT / "docs" / "DATA-FORMAT.md"
 
 
