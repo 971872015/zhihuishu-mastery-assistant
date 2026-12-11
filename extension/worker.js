@@ -13,7 +13,7 @@ const communityKey = 'community-cache-v1';
 const speedKey = 'operation-speed-v1';
 const practiceAlarm = 'practice-recovery';
 const correctionAlarm = 'community-corrections';
-const correctionChoices = 'correction-sharing-v1';
+const correctionChoices = 'correction-sharing-v2';
 const correctionQueue = 'correction-queue-v1';
 const credentialKey = 'correction-github-session';
 let communityLoad;

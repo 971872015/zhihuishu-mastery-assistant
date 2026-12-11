@@ -32,19 +32,21 @@ const MSAChatBatch = (() => {
 
   function sources(legacy, certified, community, rejected = {}, catalog) {
     const memo = new Map();
+    const usable = (id,answers)=>answers && !(rejected[id] || []).some(row=>Bank.sameAnswers(row.answers,answers));
     async function saved(id, question) {
       if (certified[id] === null) return null;
       const entry = certified[id];
       const verified = entry?.question === id ? await Community.materialize(entry,question) : null;
-      const local = verified || C.valid(question,legacy[C.key(question)]?.answers);
-      const remote = await Community.materialize(community.get(id),question);
+      const local = [verified,C.valid(question,legacy[C.key(question)]?.answers)].find(answers=>usable(id,answers));
+      const candidate = await Community.materialize(community.get(id),question);
+      const remote = usable(id,candidate) ? candidate : null;
       if (local && remote && !Bank.sameAnswers(local,remote)) return null;
       return remote ? {answers:remote,source:'community',...(catalog ? {
         community:{source:catalog.source,version:catalog.version,answer:community.get(id).answer}
       } : {})} : local && {answers:local,source:'bank'};
     }
     return async (batch, point, id, question) => {
-      const allowed = answer=>answer && !(rejected[id] || []).some(row=>Bank.sameAnswers(row.answers,answer.answers));
+      const allowed = answer=>answer && usable(id,answer.answers);
       const evidence = batch.points[point]?.validation?.[id];
       const review = batch.points[point]?.review?.includes(id);
       if ((review || evidence?.state==='pending') && certified[id]?.question===id) {

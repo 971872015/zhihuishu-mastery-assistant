@@ -136,6 +136,9 @@ test('an explicitly rejected answer cannot be reused from community, local cache
   assert.equal(await lookup(imported,point,firstId,first),null);
   const corrected={...imported,answers:{[point]:{[firstId]:['乙']}}};
   assert.deepEqual(await lookup(corrected,point,firstId,first),{answers:['乙'],source:'chat'});
+  const replacement = await Community.fingerprint(firstId,first,['乙']);
+  const synced = Batch.sources({}, {[firstId]:previous},new Map([[firstId,replacement]]),{[firstId]:[{answers:wrong}]});
+  assert.deepEqual(await synced(imported,point,firstId,first),{answers:['乙'],source:'community'});
 });
 
 test('a platform-verified cache entry takes priority over an AI revision until it has been marked wrong', async()=>{
