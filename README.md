@@ -1,4 +1,4 @@
-# 掌握度学习助手
+# 智慧树掌握度学习助手
 
 [English](README_EN.md) · [v1.5.0 发行 ZIP](https://github.com/971872015/zhihuishu-mastery-assistant/releases/download/v1.5.0/mastery-study-assistant-v1.5.0.zip) · [安装说明](docs/INSTALL.md) · [数据格式](docs/DATA-FORMAT.md) · [隐私说明](PRIVACY.md) · [测试与本机验收](docs/ACCEPTANCE.md)
 
